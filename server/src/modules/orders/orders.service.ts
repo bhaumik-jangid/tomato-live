@@ -8,7 +8,7 @@ import { AppError } from '../../middleware/error.js';
 import { User } from '../auth/auth.model.js';
 import { Offer } from '../dispatch/dispatch.model.js';
 import { riderOrdersKey } from '../riders/riders.service.js';
-import { publishOrderStatusEvent } from '../tracking/tracking.service.js';
+import { publishOrderStatusEvent, travelSeconds } from '../tracking/tracking.service.js';
 import { Order, type OrderDoc } from './orders.model.js';
 import type { CreateOrderInput, SerializedOrder } from './orders.schema.js';
 import { assertTransitionAllowed, type OrderStatus } from './orders.stateMachine.js';
@@ -233,7 +233,18 @@ export async function updateOrderStatus(
       };
       const tsField = STATUS_TIMESTAMP_FIELD[targetStatus];
       if (tsField) {
-        updateFields[tsField] = new Date();
+        const now = new Date();
+        updateFields[tsField] = now;
+        if (targetStatus === 'ACCEPTED') {
+          const restaurant = await User.findById(order.restaurantId)
+            .select({ location: 1 })
+            .session(session)
+            .lean()
+            .exec();
+          const restLoc = restaurant?.location ?? order.drop;
+          const travelMs = travelSeconds(restLoc, order.drop) * 1000;
+          updateFields.promisedAt = new Date(now.getTime() + 15 * 60_000 + travelMs + 5 * 60_000);
+        }
       }
       if (targetStatus === 'CANCELLED' && order.paymentStatus === 'PAID') {
         updateFields.paymentStatus = 'REFUND_PENDING';
