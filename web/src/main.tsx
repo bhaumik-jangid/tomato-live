@@ -10,6 +10,8 @@ import { CustomerRestaurantsPage } from './pages/CustomerRestaurantsPage';
 import { CustomerTrackingPage } from './pages/CustomerTrackingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { RestaurantQueuePage } from './pages/RestaurantQueuePage';
+import { RiderHomePage } from './pages/RiderHomePage';
 import { RoleHomeStubPage } from './pages/RoleHomeStubPage';
 
 function RequireRole({ role, children }: { role: UserRole; children: ReactNode }) {
@@ -67,7 +69,7 @@ function AppRoutes() {
         path="/restaurant"
         element={
           <RequireRole role="restaurant">
-            <RoleHomeStubPage roleLabel="Restaurant" />
+            <RestaurantQueuePage />
           </RequireRole>
         }
       />
@@ -75,7 +77,7 @@ function AppRoutes() {
         path="/rider"
         element={
           <RequireRole role="rider">
-            <RoleHomeStubPage roleLabel="Rider" />
+            <RiderHomePage />
           </RequireRole>
         }
       />
