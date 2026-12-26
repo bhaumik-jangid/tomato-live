@@ -14,6 +14,7 @@ import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createEvalRouter } from './modules/eval/eval.routes.js';
 import { createOrdersRouter } from './modules/orders/orders.routes.js';
 import { createPaymentsRouter } from './modules/payments/payments.routes.js';
+import { createRidersRouter } from './modules/riders/riders.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -64,6 +65,7 @@ export function createApp(): express.Express {
   app.use('/api', createAuthRouter());
   app.use('/api', createEvalRouter());
   app.use('/api', createOrdersRouter());
+  app.use('/api', createRidersRouter());
 
   const openApiDoc = buildOpenApiDocument();
   app.get('/docs/openapi.json', (_req, res) => {
