@@ -13,6 +13,7 @@ import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createEvalRouter } from './modules/eval/eval.routes.js';
 import { createOrdersRouter } from './modules/orders/orders.routes.js';
+import { createPaymentsRouter } from './modules/payments/payments.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -47,6 +48,7 @@ export function createApp(): express.Express {
     }),
   );
 
+  app.use(createPaymentsRouter());
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/health', async (_req, res) => {
