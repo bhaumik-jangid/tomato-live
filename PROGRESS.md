@@ -12,10 +12,10 @@
 - **Phase 7 (`feature/support`)**: Deterministic `computePromisedAt` (`orders.service.ts` on `ACCEPTED`) and `computeDelayInfo` (`RESTAURANT_SLOW`, `NO_RIDER_NEARBY`, `RIDER_OFFLINE`, `RIDER_SLOW`, `UNKNOWN`); `POST /api/support/ask` (customer only, 10/min/user rate limit, server-scoped Gemini tool calls with preserved thought signatures, 3 rounds, 8 s timeout, zero PII, fallback on missing key/error/timeout/no tool call/wrong status); `GET /api/admin/orders` & `GET /api/admin/delays`; OpenAPI docs; stubbed Gemini & admin tests (`support.test.ts`, `admin.test.ts`).
 - **Phase 8a (`feature/web`)**: Login, Register, Customer Restaurants & New Order (auto `Idempotency-Key`, no payment button), Customer My Orders (5 s polling, cancel on `PLACED`), and Customer Live Tracking (`fetch` SSE stream with `Authorization` header, reconnect banner, Leaflet + OSM map with visible attribution, ETA, and Support Q&A box); every screen handles loading, empty, error+Retry, and success states.
 - **Phase 8b (`feature/web`)**: Restaurant Queue (5 s polling, `Accept` disabled until `PAID`, `Ready`, `Reject`) and Rider Home (3 s offers polling with local 30 s countdown + `Accept`, 5 s assigned orders polling with `Picked up`/`Delivered`, and start/stop simulated movement pinging every 2 s); all four states on each screen, zero server changes.
+- **Phase 8c (`feature/web`)**: Admin Console (`/admin`, admin-only) with Delayed Orders table (`order_id`, `status`, `reason`, `minutes_late`) and Orders table with status filter; both refresh every 5 s with loading, empty, error+Retry, and success states; zero server changes.
 
 ## Pending
 
-- Phase 8c: `feature/web` (admin orders & delays)
 - Phase 9: `feature/simulator`
 - Phase 10: `feature/deploy`
 - Phase 11: `feature/submission`

@@ -1,4 +1,5 @@
 import type {
+  AdminDelayItem,
   ApiErrorBody,
   ApiErrorDetail,
   AuthResponse,
@@ -174,4 +175,16 @@ export function pingRiderLocationApi(
     token,
     body: location,
   });
+}
+
+export function listAdminOrdersApi(
+  token: string,
+  status?: OrderStatus,
+): Promise<{ orders: Order[] }> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiRequest<{ orders: Order[] }>(`/api/admin/orders${qs}`, { token });
+}
+
+export function listAdminDelaysApi(token: string): Promise<{ delays: AdminDelayItem[] }> {
+  return apiRequest<{ delays: AdminDelayItem[] }>('/api/admin/delays', { token });
 }

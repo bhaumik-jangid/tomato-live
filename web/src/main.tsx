@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import type { UserRole } from './api/types';
 import { AuthProvider, roleHomePath, useAuth } from './hooks/useAuth';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { CustomerOrdersPage } from './pages/CustomerOrdersPage';
 import { CustomerRestaurantsPage } from './pages/CustomerRestaurantsPage';
 import { CustomerTrackingPage } from './pages/CustomerTrackingPage';
@@ -12,7 +13,6 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RestaurantQueuePage } from './pages/RestaurantQueuePage';
 import { RiderHomePage } from './pages/RiderHomePage';
-import { RoleHomeStubPage } from './pages/RoleHomeStubPage';
 
 function RequireRole({ role, children }: { role: UserRole; children: ReactNode }) {
   const { token, user } = useAuth();
@@ -85,7 +85,7 @@ function AppRoutes() {
         path="/admin"
         element={
           <RequireRole role="admin">
-            <RoleHomeStubPage roleLabel="Admin" />
+            <AdminDashboardPage />
           </RequireRole>
         }
       />
