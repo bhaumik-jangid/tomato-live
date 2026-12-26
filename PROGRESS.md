@@ -4,10 +4,10 @@
 
 - **Phase 0 (`feature/foundation`)**: npm workspaces (`server`, `web`), strict TypeScript ESM config, `.npmrc` (`save-exact=true`), `compose.yml` (`mongo:8.0` single-node `rs0` + `redis:7.4-alpine` with AOF & `noeviction`), Zod env loader, Pino logger with redaction, standardized error middleware, Helmet (CSP allowing OpenStreetMap tiles), `GET /health`, worker entry stub, health/404 Vitest tests, GitHub Actions CI workflow.
 - **Phase 1 (`feature/auth`)**: `users` Mongoose model & indexes, `bcryptjs` (cost 10) + HS256 JWT (12h normal / 24h eval), `requireAuth`/`requireRole`/`requireSelfParam`, Zod `validate` middleware, `createAuthRateLimiter` (10/min/IP), `/api/auth/register`, `/api/auth/login`, `/api/restaurants`, `/api/eval/actors` (gated by `EVAL_MODE=true`), Zod-to-OpenAPI docs at `/docs` & `/docs/openapi.json`, idempotent `scripts/seed-admin.ts`, integration tests (`auth.test.ts`, `eval.test.ts`).
+- **Phase 2 (`feature/orders`)**: `orders` & `order_events` Mongoose models with indexes, atomic transactional state machine (`PENDING_PAYMENT` → `PLACED` → `ACCEPTED` → `PREPARING` → `READY_FOR_PICKUP` → `ASSIGNED` → `PICKED_UP` → `DELIVERED` + `CANCELLED`), idempotent `POST /api/orders` via `Idempotency-Key` + SHA-256 request hash, `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/transition` with RBAC/ownership checks, OpenAPI registration, full 9×9×4 transition matrix & idempotency tests (`orders.test.ts`).
 
 ## Pending
 
-- Phase 2: `feature/orders`
 - Phase 3: `feature/payments`
 - Phase 4: `feature/locations`
 - Phase 5: `feature/dispatch`
