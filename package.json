@@ -17,7 +17,8 @@
     "format:check": "prettier --check .",
     "test": "npm --workspace=server run test",
     "seed:admin": "tsx --env-file=.env scripts/seed-admin.ts",
-    "pay": "tsx --env-file=.env scripts/pay.ts"
+    "pay": "tsx --env-file=.env scripts/pay.ts",
+    "simulate": "tsx --env-file=.env scripts/simulate.ts"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
