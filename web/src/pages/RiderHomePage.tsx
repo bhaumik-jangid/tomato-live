@@ -20,6 +20,63 @@ import {
 import { useAuth } from '../hooks/useAuth';
 
 const OFFER_TTL_SECONDS = 30;
+const STEP_METERS = 100;
+const KM_PER_DEG_LAT = 111.32;
+
+function distanceMeters(a: LatLng, b: LatLng): number {
+  const R = 6_371_000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const s1 = Math.sin(dLat / 2);
+  const s2 = Math.sin(dLng / 2);
+  const h = s1 * s1 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * s2 * s2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function stepToward(current: LatLng, target: LatLng, stepMeters: number = STEP_METERS): LatLng {
+  const dist = distanceMeters(current, target);
+  if (dist <= stepMeters) {
+    return { lat: target.lat, lng: target.lng };
+  }
+  const fraction = stepMeters / dist;
+  return {
+    lat: current.lat + (target.lat - current.lat) * fraction,
+    lng: current.lng + (target.lng - current.lng) * fraction,
+  };
+}
+
+interface ActiveTarget {
+  order: Order;
+  target: LatLng;
+  label: string;
+}
+
+function pickActiveTarget(orders: Order[], restaurants: Restaurant[]): ActiveTarget | null {
+  const byOldest = (a: Order, b: Order) => Date.parse(a.created_at) - Date.parse(b.created_at);
+
+  const pickedUp = orders.filter((o) => o.status === 'PICKED_UP').sort(byOldest)[0];
+  if (pickedUp) {
+    return {
+      order: pickedUp,
+      target: pickedUp.drop,
+      label: `Heading to drop for ${pickedUp.id}`,
+    };
+  }
+
+  const ready = orders.filter((o) => o.status === 'READY').sort(byOldest)[0];
+  if (ready) {
+    const rest = restaurants.find((r) => r.id === ready.restaurant_id);
+    if (!rest) return null;
+    return {
+      order: ready,
+      target: rest.location,
+      label: `Heading to restaurant (${rest.name}) for ${ready.id}`,
+    };
+  }
+
+  return null;
+}
 
 interface StoredSimState {
   running: boolean;
@@ -128,15 +185,14 @@ export function RiderHomePage() {
     initialSim ? { lat: initialSim.lat, lng: initialSim.lng } : null,
   );
   const pingCountRef = useRef<number>(initialSim?.pingCount ?? 0);
-  const activeOrderRef = useRef<Order | null>(null);
+  const activeTargetRef = useRef<ActiveTarget | null>(null);
 
   const validCoords = parseCoords(simLat, simLng);
-  const activeOrder =
-    orders.find((o) => o.status === 'READY' || o.status === 'PICKED_UP') ?? null;
+  const activeTarget = pickActiveTarget(orders, restaurants);
 
   useEffect(() => {
-    activeOrderRef.current = activeOrder;
-  }, [activeOrder]);
+    activeTargetRef.current = activeTarget;
+  }, [activeTarget]);
 
   useEffect(() => {
     pingCountRef.current = pingCount;
@@ -221,13 +277,8 @@ export function RiderHomePage() {
     const stepAndPing = async () => {
       if (cancelled || !simPosRef.current) return;
       const current = simPosRef.current;
-      const target = activeOrderRef.current?.drop;
-      const nextPos: LatLng = target
-        ? {
-            lat: current.lat + (target.lat - current.lat) * 0.2,
-            lng: current.lng + (target.lng - current.lng) * 0.2,
-          }
-        : current;
+      const target = activeTargetRef.current?.target;
+      const nextPos: LatLng = target ? stepToward(current, target, STEP_METERS) : current;
 
       simPosRef.current = nextPos;
       setSimLat(nextPos.lat.toFixed(5));
@@ -267,14 +318,19 @@ export function RiderHomePage() {
     setSelectedRestaurantId(restaurantId);
     const chosen = restaurants.find((r) => r.id === restaurantId);
     if (!chosen) return;
-    setSimLat(chosen.location.lat.toFixed(5));
-    setSimLng(chosen.location.lng.toFixed(5));
+    // Start ~1 km north of the selected restaurant (well within the 5 km dispatch radius).
+    const startPos: LatLng = {
+      lat: chosen.location.lat + 1 / KM_PER_DEG_LAT,
+      lng: chosen.location.lng,
+    };
+    setSimLat(startPos.lat.toFixed(5));
+    setSimLng(startPos.lng.toFixed(5));
     setSimError(null);
-    simPosRef.current = { lat: chosen.location.lat, lng: chosen.location.lng };
+    simPosRef.current = startPos;
     writeStoredSim(riderId, {
       running: false,
-      lat: chosen.location.lat,
-      lng: chosen.location.lng,
+      lat: startPos.lat,
+      lng: startPos.lng,
       pingCount: pingCountRef.current,
     });
   };
@@ -390,8 +446,8 @@ export function RiderHomePage() {
             <div>
               <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Simulated Movement</h2>
               <p className="muted" style={{ margin: '0.2rem 0 0', fontSize: '0.82rem' }}>
-                Pings <code className="mono">POST /api/riders/:id/location</code> every 2 s. Holds
-                position when idle; moves toward the active drop once assigned.
+                Pings <code className="mono">POST /api/riders/:id/location</code> every 2 s (~100 m
+                per ping). {activeTarget ? activeTarget.label : 'Holding position (idle).' }
               </p>
             </div>
             <button
