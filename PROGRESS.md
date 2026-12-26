@@ -14,10 +14,10 @@
 - **Phase 8b (`feature/web`)**: Restaurant Queue (5 s polling, `Accept` disabled until `PAID`, `Ready`, `Reject`) and Rider Home (3 s offers polling with local 30 s countdown + `Accept`, 5 s assigned orders polling with `Picked up`/`Delivered`, and start/stop simulated movement pinging every 2 s); all four states on each screen, zero server changes.
 - **Phase 8c (`feature/web`)**: Admin Console (`/admin`, admin-only) with Delayed Orders table (`order_id`, `status`, `reason`, `minutes_late`) and Orders table with status filter; both refresh every 5 s with loading, empty, error+Retry, and success states; zero server changes.
 - **Phase 9 (`feature/simulator`)**: End-to-end API load simulator (`scripts/simulate.ts`, `npm run simulate -- --orders 300`) using eval actors, signed payment webhooks, 5 s rider pings/offer accept/pickup/delivery, and MongoDB server-data invariant checks. Verified 300 orders over 2 min with 100 riders: `delivered_orders=300`, `unassigned_orders=0`, `double_assignments=0`, `over_capacity=0`, `errors=0`, `offer_latency_p95_ms=4797`.
+- **Phase 10 (`feature/deploy`)**: Multi-stage `deploy/Dockerfile` (`node:24-alpine`, non-root `node` user, single image for `api` + `worker` serving built `web/dist`), `.dockerignore`, `deploy/compose.prod.yml` (`api`, `worker`, `redis` with no public ports, `caddy`), SSE-safe `deploy/Caddyfile` (`flush_interval -1`), updated `.env.example`, and `docs/DEPLOY.md` copy-ready heredoc EC2 runbook (2 GB swap, Atlas allowlist, health/SSE checks, simulator run). Verified image build, Compose config, Caddyfile validation, and private Redis port.
 
 ## Pending
 
-- Phase 10: `feature/deploy`
 - Phase 11: `feature/submission`
 
 ## Decisions
