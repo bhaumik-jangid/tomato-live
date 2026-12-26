@@ -1,0 +1,9 @@
+{$DOMAIN} {
+  # Disable response buffering for Server-Sent Events (live tracking stream).
+  @sse path /api/orders/*/track
+  reverse_proxy @sse api:3000 {
+    flush_interval -1
+  }
+
+  reverse_proxy api:3000
+}
