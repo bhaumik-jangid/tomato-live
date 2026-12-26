@@ -10,10 +10,11 @@
 - **Phase 5 (`feature/dispatch`)**: BullMQ `dispatch` & `offer-expiry` queues (no `:` in job IDs, `removeOnComplete: true`), worker (`dispatch.worker.ts`), 5 s dispatch sweeper + startup `rebuildRiderOrderSets()` (`sweeper.ts`); transactional `dispatchOrder`, `acceptOffer`, `expireOffer` (`dispatch.service.ts`) with reserved-slot capacity guard (`$expr: { $lt: ['$load', '$capacity'] }`) and partial unique offer indexes; `GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept` (`dispatch.routes.ts`); `READY` enqueue & `CANCELLED`/`DELIVERED` Redis `SREM` hooks in `orders.service.ts`; race tests passing 10/10 consecutive runs (`dispatch.test.ts`).
 - **Phase 6 (`feature/tracking`)**: Haversine ETA calculator at 20 km/h for every status (`PLACED`/`CANCELLED` `null`, `ACCEPTED` remaining prep + travel, `READY` unassigned/assigned, `PICKED_UP` rider→drop, `DELIVERED` `0`); Redis pub/sub status & location fan-out across `orders.service.ts`, `dispatch.service.ts` (`acceptOffer`), and `riders.service.ts`; scoped `GET /api/orders/:id/track` SSE stream (`snapshot`, `status`, `location`, 15 s heartbeat, auto-close on `DELIVERED`/`CANCELLED`); OpenAPI docs and tests (`tracking.test.ts`).
 - **Phase 7 (`feature/support`)**: Deterministic `computePromisedAt` (`orders.service.ts` on `ACCEPTED`) and `computeDelayInfo` (`RESTAURANT_SLOW`, `NO_RIDER_NEARBY`, `RIDER_OFFLINE`, `RIDER_SLOW`, `UNKNOWN`); `POST /api/support/ask` (customer only, 10/min/user rate limit, server-scoped Gemini tool calls with preserved thought signatures, 3 rounds, 8 s timeout, zero PII, fallback on missing key/error/timeout/no tool call/wrong status); `GET /api/admin/orders` & `GET /api/admin/delays`; OpenAPI docs; stubbed Gemini & admin tests (`support.test.ts`, `admin.test.ts`).
+- **Phase 8a (`feature/web`)**: Login, Register, Customer Restaurants & New Order (auto `Idempotency-Key`, no payment button), Customer My Orders (5 s polling, cancel on `PLACED`), and Customer Live Tracking (`fetch` SSE stream with `Authorization` header, reconnect banner, Leaflet + OSM map with visible attribution, ETA, and Support Q&A box); every screen handles loading, empty, error+Retry, and success states.
 
 ## Pending
 
-- Phase 8: `feature/web`
+- Phase 8b: `feature/web` (restaurant queue, rider home, admin orders & delays)
 - Phase 9: `feature/simulator`
 - Phase 10: `feature/deploy`
 - Phase 11: `feature/submission`
