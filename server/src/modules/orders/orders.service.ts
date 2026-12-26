@@ -8,6 +8,7 @@ import { AppError } from '../../middleware/error.js';
 import { User } from '../auth/auth.model.js';
 import { Offer } from '../dispatch/dispatch.model.js';
 import { riderOrdersKey } from '../riders/riders.service.js';
+import { publishOrderStatusEvent } from '../tracking/tracking.service.js';
 import { Order, type OrderDoc } from './orders.model.js';
 import type { CreateOrderInput, SerializedOrder } from './orders.schema.js';
 import { assertTransitionAllowed, type OrderStatus } from './orders.stateMachine.js';
@@ -206,6 +207,7 @@ export async function updateOrderStatus(
 ): Promise<SerializedOrder> {
   const session = await mongoose.startSession();
   let releasedRiderId: string | null = null;
+  let updatedRiderId: string | null = null;
   try {
     let result: SerializedOrder | null = null;
 
@@ -269,11 +271,14 @@ export async function updateOrderStatus(
       }
 
       result = serializeOrder(updated as OrderDoc);
+      updatedRiderId = updated.riderId ? updated.riderId.toString() : null;
     });
 
     if (!result) {
       throw new Error('Order status transaction completed without a result');
     }
+
+    await publishOrderStatusEvent(orderId, targetStatus, updatedRiderId);
 
     if (targetStatus === 'READY') {
       try {

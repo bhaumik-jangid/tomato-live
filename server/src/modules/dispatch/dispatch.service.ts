@@ -11,6 +11,7 @@ import { AppError } from '../../middleware/error.js';
 import { User } from '../auth/auth.model.js';
 import { Order } from '../orders/orders.model.js';
 import { RIDERS_GEO_KEY, isRiderOnline, riderOrdersKey } from '../riders/riders.service.js';
+import { publishOrderStatusEvent } from '../tracking/tracking.service.js';
 import { Offer } from './dispatch.model.js';
 import type { OfferItem } from './dispatch.schema.js';
 
@@ -339,6 +340,7 @@ export async function acceptOffer(
         'Failed to add accepted order to Redis active set',
       );
     }
+    await publishOrderStatusEvent(finalResult.order_id, 'READY', riderId);
     logger.info(
       { orderId: finalResult.order_id, riderId, offerId: finalResult.offer_id },
       'Dispatch offer accepted',
