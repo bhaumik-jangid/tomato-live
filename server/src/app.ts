@@ -10,12 +10,14 @@ import { logger } from './config/logger.js';
 import { buildOpenApiDocument } from './config/openapi.js';
 import { getRedisStatus } from './config/redis.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
+import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createDispatchRouter } from './modules/dispatch/dispatch.routes.js';
 import { createEvalRouter } from './modules/eval/eval.routes.js';
 import { createOrdersRouter } from './modules/orders/orders.routes.js';
 import { createPaymentsRouter } from './modules/payments/payments.routes.js';
 import { createRidersRouter } from './modules/riders/riders.routes.js';
+import { createSupportRouter } from './modules/support/support.routes.js';
 import { createTrackingRouter } from './modules/tracking/tracking.routes.js';
 
 export function createApp(): express.Express {
@@ -70,6 +72,8 @@ export function createApp(): express.Express {
   app.use('/api', createRidersRouter());
   app.use('/api', createDispatchRouter());
   app.use('/api', createTrackingRouter());
+  app.use('/api', createSupportRouter());
+  app.use('/api', createAdminRouter());
 
   const openApiDoc = buildOpenApiDocument();
   app.get('/docs/openapi.json', (_req, res) => {
