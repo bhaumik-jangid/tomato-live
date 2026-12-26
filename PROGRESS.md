@@ -5,10 +5,10 @@
 - **Phase 0 (`feature/foundation`)**: npm workspaces (`server`, `web`), strict TypeScript ESM config, `.npmrc` (`save-exact=true`), `compose.yml` (`mongo:8.0` single-node `rs0` + `redis:7.4-alpine` with AOF & `noeviction`), Zod env loader, Pino logger with redaction, standardized error middleware, Helmet (CSP allowing OpenStreetMap tiles), `GET /health`, worker entry stub, health/404 Vitest tests, GitHub Actions CI workflow.
 - **Phase 1 (`feature/auth`)**: `users` Mongoose model & indexes, `bcryptjs` (cost 10) + HS256 JWT (12h normal / 24h eval), `requireAuth`/`requireRole`/`requireSelfParam`, Zod `validate` middleware, `createAuthRateLimiter` (10/min/IP), `/api/auth/register`, `/api/auth/login`, `/api/restaurants`, `/api/eval/actors` (gated by `EVAL_MODE=true`), Zod-to-OpenAPI docs at `/docs` & `/docs/openapi.json`, idempotent `scripts/seed-admin.ts`, integration tests (`auth.test.ts`, `eval.test.ts`).
 - **Phase 2 (`feature/orders`)**: SPEC-aligned `orders` model (`PLACED | ACCEPTED | READY | PICKED_UP | DELIVERED | CANCELLED`, `paymentStatus`, timestamps, `triedRiderIds`, exact §5 indexes) + minimal `offers` model with distinct partial unique indexes; `POST /api/orders` (required `Idempotency-Key`, SHA-256 request hash, `201`/`200` replay, `422 IDEMPOTENCY_KEY_REUSED`, customer `location` fallback / `422 DROP_REQUIRED`), `GET /api/orders` (newest 50 role-scoped), `GET /api/orders/:id`, `POST /api/orders/:id/status` (`409 ILLEGAL_TRANSITION`, `409 PAYMENT_REQUIRED`, transactional `REFUND_PENDING`, rider `load` release floor 0, pending offer cancel); OpenAPI registration; full 6×6×4 transition matrix & 20-parallel idempotency tests (`orders.test.ts`).
+- **Phase 3 (`feature/payments`)**: `paymentevents` model with unique `eventId` index; raw-body `POST /api/payments/webhook` mounted before `express.json()` with `timingSafeEqual` HMAC-SHA256 verification (`401 BAD_SIGNATURE`, `401 STALE_SIGNATURE`), transactional `PAID` / `REFUND_PENDING` updates, `422 AMOUNT_MISMATCH`, duplicate replay `200 {received:true,duplicate:true}`, unknown event type no-op, OpenAPI docs, `npm run pay -- <orderId>` script (`scripts/pay.ts`), and full integration/concurrency tests (`payments.test.ts`).
 
 ## Pending
 
-- Phase 3: `feature/payments`
 - Phase 4: `feature/locations`
 - Phase 5: `feature/dispatch`
 - Phase 6: `feature/tracking`
