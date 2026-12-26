@@ -45,3 +45,7 @@ export function getEnv(): Env {
   }
   return cachedEnv;
 }
+
+export function resetEnvCache(): void {
+  cachedEnv = null;
+}
