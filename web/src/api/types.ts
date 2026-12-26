@@ -66,6 +66,18 @@ export interface SupportResponse {
   source: 'llm' | 'fallback';
 }
 
+export interface OfferItem {
+  offer_id: string;
+  order_id: string;
+}
+
+export interface AdminDelayItem {
+  order_id: string;
+  status: OrderStatus;
+  reason: string;
+  minutes_late: number;
+}
+
 export interface ApiErrorDetail {
   path?: string;
   message: string;

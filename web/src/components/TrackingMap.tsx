@@ -1,32 +1,61 @@
 import L from 'leaflet';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
 import type { LatLng } from '../api/types';
 
-function makePin(label: string, color: string): L.DivIcon {
+function makeLabelPin(label: string, color: string): L.DivIcon {
   return L.divIcon({
     className: '',
-    html: `<div class="pin-icon" style="width:28px;height:28px;background:${color};">${label}</div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -14],
+    html: `<div class="pin-label" style="background:${color};">${label}</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+    popupAnchor: [0, -16],
   });
 }
 
-function FitBounds({ points }: { points: LatLng[] }) {
+function FitBoundsOnce({
+  drop,
+  restaurantLocation,
+  riderLocation,
+}: {
+  drop: LatLng;
+  restaurantLocation: LatLng | null;
+  riderLocation: LatLng | null;
+}) {
   const map = useMap();
-  const key = points.map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join('|');
+  const hasFittedInitialRef = useRef(false);
+  const hasFittedWithRiderRef = useRef(false);
 
   useEffect(() => {
-    if (points.length === 0) return;
-    if (points.length === 1) {
-      const only = points[0];
-      if (only) map.setView([only.lat, only.lng], 14);
+    const points: LatLng[] = [drop];
+    if (restaurantLocation) points.push(restaurantLocation);
+    if (riderLocation) points.push(riderLocation);
+
+    const fit = () => {
+      if (points.length === 1) {
+        const only = points[0];
+        if (only) map.setView([only.lat, only.lng], 14);
+        return;
+      }
+      const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
+    };
+
+    if (!hasFittedInitialRef.current) {
+      hasFittedInitialRef.current = true;
+      if (riderLocation) {
+        hasFittedWithRiderRef.current = true;
+      }
+      fit();
       return;
     }
-    const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
-    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
-  }, [map, key]);
+
+    // If the rider had no position at first load, fit once more when the rider first appears.
+    if (riderLocation && !hasFittedWithRiderRef.current) {
+      hasFittedWithRiderRef.current = true;
+      fit();
+    }
+  }, [map, drop, restaurantLocation, riderLocation]);
 
   return null;
 }
@@ -40,13 +69,9 @@ export function TrackingMap({
   restaurantLocation: LatLng | null;
   riderLocation: LatLng | null;
 }) {
-  const restaurantIcon = useMemo(() => makePin('R', '#b45309'), []);
-  const dropIcon = useMemo(() => makePin('D', '#15803d'), []);
-  const riderIcon = useMemo(() => makePin('B', '#d93f2b'), []);
-
-  const points: LatLng[] = [drop];
-  if (restaurantLocation) points.push(restaurantLocation);
-  if (riderLocation) points.push(riderLocation);
+  const restaurantIcon = useMemo(() => makeLabelPin('Restaurant', '#b45309'), []);
+  const dropIcon = useMemo(() => makeLabelPin('Drop', '#15803d'), []);
+  const riderIcon = useMemo(() => makeLabelPin('Rider', '#d93f2b'), []);
 
   return (
     <div className="map-container">
@@ -60,7 +85,11 @@ export function TrackingMap({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
-        <FitBounds points={points} />
+        <FitBoundsOnce
+          drop={drop}
+          restaurantLocation={restaurantLocation}
+          riderLocation={riderLocation}
+        />
         {restaurantLocation && (
           <Marker position={[restaurantLocation.lat, restaurantLocation.lng]} icon={restaurantIcon}>
             <Popup>Restaurant pickup</Popup>

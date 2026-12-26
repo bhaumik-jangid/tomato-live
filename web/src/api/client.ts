@@ -1,10 +1,13 @@
 import type {
+  AdminDelayItem,
   ApiErrorBody,
   ApiErrorDetail,
   AuthResponse,
   LatLng,
+  OfferItem,
   Order,
   OrderItem,
+  OrderStatus,
   Restaurant,
   SupportResponse,
 } from './types';
@@ -130,4 +133,58 @@ export function askSupportApi(
     token,
     body: { question, ...(orderId ? { order_id: orderId } : {}) },
   });
+}
+
+export function updateOrderStatusApi(
+  token: string,
+  orderId: string,
+  status: OrderStatus,
+): Promise<Order> {
+  return apiRequest<Order>(`/api/orders/${orderId}/status`, {
+    method: 'POST',
+    token,
+    body: { status },
+  });
+}
+
+export function listRiderOffersApi(
+  token: string,
+  riderId: string,
+): Promise<{ offers: OfferItem[] }> {
+  return apiRequest<{ offers: OfferItem[] }>(`/api/riders/${riderId}/offers`, { token });
+}
+
+export function acceptOfferApi(
+  token: string,
+  riderId: string,
+  offerId: string,
+): Promise<OfferItem> {
+  return apiRequest<OfferItem>(`/api/riders/${riderId}/offers/${offerId}/accept`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export function pingRiderLocationApi(
+  token: string,
+  riderId: string,
+  location: LatLng,
+): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>(`/api/riders/${riderId}/location`, {
+    method: 'POST',
+    token,
+    body: location,
+  });
+}
+
+export function listAdminOrdersApi(
+  token: string,
+  status?: OrderStatus,
+): Promise<{ orders: Order[] }> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiRequest<{ orders: Order[] }>(`/api/admin/orders${qs}`, { token });
+}
+
+export function listAdminDelaysApi(token: string): Promise<{ delays: AdminDelayItem[] }> {
+  return apiRequest<{ delays: AdminDelayItem[] }>('/api/admin/delays', { token });
 }
