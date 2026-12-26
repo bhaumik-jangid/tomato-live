@@ -1,5 +1,5 @@
 import mongoose, { type InferSchemaType } from 'mongoose';
-import { ORDER_STATUSES } from './orders.stateMachine.js';
+import { ORDER_STATUSES, PAYMENT_STATUSES } from './orders.stateMachine.js';
 
 const locationSubSchema = new mongoose.Schema(
   {
@@ -12,8 +12,8 @@ const locationSubSchema = new mongoose.Schema(
 const orderItemSubSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, minlength: 1, maxlength: 120 },
-    qty: { type: Number, required: true, min: 1, max: 100 },
-    unitPriceCents: { type: Number, required: true, min: 1 },
+    qty: { type: Number, required: true, min: 1, max: 50 },
+    price: { type: Number, required: true, min: 0 },
   },
   { _id: false },
 );
@@ -34,21 +34,22 @@ const orderSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: false,
+      default: null,
     },
     items: {
       type: [orderItemSubSchema],
       required: true,
       validate: {
-        validator: (items: unknown[]) => Array.isArray(items) && items.length > 0,
-        message: 'Order must contain at least one item',
+        validator: (items: unknown[]) => Array.isArray(items) && items.length >= 1 && items.length <= 50,
+        message: 'Order must contain between 1 and 50 items',
       },
     },
-    totalCents: {
+    total: {
       type: Number,
       required: true,
-      min: 1,
+      min: 0,
     },
-    dropoff: {
+    drop: {
       type: locationSubSchema,
       required: true,
     },
@@ -56,30 +57,60 @@ const orderSchema = new mongoose.Schema(
       type: String,
       enum: ORDER_STATUSES,
       required: true,
-      default: 'PENDING_PAYMENT',
+      default: 'PLACED',
     },
-    version: {
-      type: Number,
+    paymentStatus: {
+      type: String,
+      enum: PAYMENT_STATUSES,
       required: true,
-      default: 1,
-      min: 1,
+      default: 'PENDING',
     },
     idempotencyKey: {
       type: String,
-      required: false,
+      required: true,
       trim: true,
       minlength: 1,
       maxlength: 128,
     },
     requestHash: {
       type: String,
-      required: false,
+      required: true,
     },
-    cancelReason: {
-      type: String,
+    acceptedAt: {
+      type: Date,
       required: false,
-      trim: true,
-      maxlength: 280,
+      default: null,
+    },
+    readyAt: {
+      type: Date,
+      required: false,
+      default: null,
+    },
+    pickedUpAt: {
+      type: Date,
+      required: false,
+      default: null,
+    },
+    deliveredAt: {
+      type: Date,
+      required: false,
+      default: null,
+    },
+    cancelledAt: {
+      type: Date,
+      required: false,
+      default: null,
+    },
+    promisedAt: {
+      type: Date,
+      required: false,
+      default: null,
+    },
+    triedRiderIds: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'User',
+      required: true,
+      default: [],
     },
   },
   {
@@ -88,73 +119,13 @@ const orderSchema = new mongoose.Schema(
   },
 );
 
-orderSchema.index(
-  { customerId: 1, idempotencyKey: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-  },
-);
-orderSchema.index({ customerId: 1, createdAt: -1 });
-orderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
-orderSchema.index({ riderId: 1, status: 1, createdAt: -1 });
+orderSchema.index({ customerId: 1, idempotencyKey: 1 }, { unique: true });
+orderSchema.index({ status: 1, riderId: 1 });
+orderSchema.index({ restaurantId: 1, createdAt: -1 });
+orderSchema.index({ riderId: 1, status: 1 });
 
 export type OrderDoc = InferSchemaType<typeof orderSchema> & {
   _id: mongoose.Types.ObjectId;
 };
 
 export const Order = mongoose.model('Order', orderSchema);
-
-const orderEventSchema = new mongoose.Schema(
-  {
-    orderId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Order',
-      required: true,
-    },
-    from: {
-      type: String,
-      enum: ORDER_STATUSES,
-      required: false,
-      default: null,
-    },
-    to: {
-      type: String,
-      enum: ORDER_STATUSES,
-      required: true,
-    },
-    actorId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
-      required: true,
-    },
-    actorRole: {
-      type: String,
-      enum: ['customer', 'restaurant', 'rider', 'admin'],
-      required: true,
-    },
-    reason: {
-      type: String,
-      required: false,
-      trim: true,
-      maxlength: 280,
-    },
-    createdAt: {
-      type: Date,
-      required: true,
-      default: () => new Date(),
-    },
-  },
-  {
-    versionKey: false,
-    collection: 'order_events',
-  },
-);
-
-orderEventSchema.index({ orderId: 1, createdAt: 1 });
-
-export type OrderEventDoc = InferSchemaType<typeof orderEventSchema> & {
-  _id: mongoose.Types.ObjectId;
-};
-
-export const OrderEvent = mongoose.model('OrderEvent', orderEventSchema);

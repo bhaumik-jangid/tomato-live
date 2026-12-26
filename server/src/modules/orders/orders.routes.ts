@@ -4,12 +4,11 @@ import { validate, type ValidatedData } from '../../middleware/validate.js';
 import {
   createOrderSchema,
   idempotencyHeadersSchema,
-  listOrdersQuerySchema,
   orderParamsSchema,
-  transitionOrderSchema,
-  type ListOrdersQuery,
+  updateOrderStatusSchema,
+  type UpdateOrderStatusInput,
 } from './orders.schema.js';
-import { createOrder, getOrderById, listOrders, transitionOrder } from './orders.service.js';
+import { createOrder, getOrderById, listOrders, updateOrderStatus } from './orders.service.js';
 
 export function createOrdersRouter(): Router {
   const router = Router();
@@ -21,30 +20,21 @@ export function createOrdersRouter(): Router {
     validate({ body: createOrderSchema, headers: idempotencyHeadersSchema }),
     async (req, res) => {
       const validated = res.locals.validated as ValidatedData;
-      const headers = validated.headers as { 'idempotency-key'?: string } | undefined;
-      const idempotencyKey = headers?.['idempotency-key'];
+      const headers = validated.headers as { 'idempotency-key': string };
 
-      const { order, replayed } = await createOrder(req.auth!.userId, req.body, idempotencyKey);
-      if (replayed) {
-        res.setHeader('Idempotency-Replayed', 'true');
-        res.status(200).json(order);
-        return;
-      }
-      res.status(201).json(order);
+      const { order, replayed } = await createOrder(
+        req.auth!.userId,
+        req.body,
+        headers['idempotency-key'],
+      );
+      res.status(replayed ? 200 : 201).json(order);
     },
   );
 
-  router.get(
-    '/orders',
-    requireAuth,
-    validate({ query: listOrdersQuerySchema }),
-    async (req, res) => {
-      const validated = res.locals.validated as ValidatedData;
-      const query = validated.query as ListOrdersQuery;
-      const result = await listOrders(req.auth!, query);
-      res.status(200).json(result);
-    },
-  );
+  router.get('/orders', requireAuth, async (req, res) => {
+    const result = await listOrders(req.auth!);
+    res.status(200).json(result);
+  });
 
   router.get(
     '/orders/:id',
@@ -59,13 +49,14 @@ export function createOrdersRouter(): Router {
   );
 
   router.post(
-    '/orders/:id/transition',
+    '/orders/:id/status',
     requireAuth,
-    validate({ params: orderParamsSchema, body: transitionOrderSchema }),
+    validate({ params: orderParamsSchema, body: updateOrderStatusSchema }),
     async (req, res) => {
       const validated = res.locals.validated as ValidatedData;
       const params = validated.params as { id: string };
-      const order = await transitionOrder(params.id, req.auth!, req.body);
+      const body = req.body as UpdateOrderStatusInput;
+      const order = await updateOrderStatus(params.id, req.auth!, body.status);
       res.status(200).json(order);
     },
   );

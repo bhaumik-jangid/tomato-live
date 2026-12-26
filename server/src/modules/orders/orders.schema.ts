@@ -1,79 +1,50 @@
 import { z } from 'zod';
 import { errorResponseSchema, registry } from '../../config/openapi.js';
 import { latLngSchema, objectIdSchema } from '../../middleware/validate.js';
-import { userRoleSchema } from '../auth/auth.schema.js';
-import { ORDER_STATUSES } from './orders.stateMachine.js';
+import { ORDER_STATUSES, PAYMENT_STATUSES } from './orders.stateMachine.js';
 
 export const orderStatusSchema = z.enum(ORDER_STATUSES);
+export const paymentStatusSchema = z.enum(PAYMENT_STATUSES);
 
 export const orderItemInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  qty: z.number().int().min(1).max(100),
-  unit_price_cents: z.number().int().min(1),
+  qty: z.number().int().min(1).max(50),
+  price: z.number().int().min(0),
 });
 
 export const createOrderSchema = z.object({
   restaurant_id: objectIdSchema,
   items: z.array(orderItemInputSchema).min(1).max(50),
-  dropoff: latLngSchema,
+  drop: latLngSchema.optional(),
 });
 
 export const idempotencyHeadersSchema = z.object({
-  'idempotency-key': z.string().trim().min(1).max(128).optional(),
+  'idempotency-key': z.string().trim().min(1).max(128),
 });
 
 export const orderParamsSchema = z.object({
   id: objectIdSchema,
 });
 
-export const transitionOrderSchema = z.object({
-  to: orderStatusSchema,
-  reason: z.string().trim().min(1).max(280).optional(),
-  rider_id: objectIdSchema.optional(),
+export const updateOrderStatusSchema = z.object({
+  status: orderStatusSchema,
 });
-
-export const listOrdersQuerySchema = z.object({
-  status: orderStatusSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  cursor: objectIdSchema.optional(),
-});
-
-export const orderEventResponseSchema = registry.register(
-  'OrderEvent',
-  z.object({
-    id: z.string(),
-    order_id: z.string(),
-    from: orderStatusSchema.nullable(),
-    to: orderStatusSchema,
-    actor_id: z.string(),
-    actor_role: userRoleSchema,
-    reason: z.string().optional(),
-    created_at: z.string(),
-  }),
-);
 
 export const orderResponseSchema = registry.register(
   'Order',
   z.object({
     id: z.string(),
-    customer_id: z.string(),
+    status: orderStatusSchema,
+    total: z.number().int().min(0),
+    payment_status: paymentStatusSchema,
     restaurant_id: z.string(),
+    customer_id: z.string(),
     rider_id: z.string().nullable(),
     items: z.array(orderItemInputSchema),
-    total_cents: z.number().int(),
-    dropoff: latLngSchema,
-    status: orderStatusSchema,
-    version: z.number().int(),
-    cancel_reason: z.string().optional(),
+    drop: latLngSchema,
+    eta_seconds: z.number().int().nullable(),
+    delay_reason: z.string().nullable(),
     created_at: z.string(),
-    updated_at: z.string(),
-  }),
-);
-
-export const orderWithEventsResponseSchema = registry.register(
-  'OrderWithEvents',
-  orderResponseSchema.extend({
-    events: z.array(orderEventResponseSchema),
   }),
 );
 
@@ -81,22 +52,18 @@ export const listOrdersResponseSchema = registry.register(
   'ListOrdersResponse',
   z.object({
     orders: z.array(orderResponseSchema),
-    next_cursor: z.string().nullable(),
   }),
 );
 
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
-export type TransitionOrderInput = z.infer<typeof transitionOrderSchema>;
-export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
+export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
 export type SerializedOrder = z.infer<typeof orderResponseSchema>;
-export type SerializedOrderEvent = z.infer<typeof orderEventResponseSchema>;
-export type SerializedOrderWithEvents = z.infer<typeof orderWithEventsResponseSchema>;
 
 registry.registerPath({
   method: 'post',
   path: '/api/orders',
   tags: ['Orders'],
-  summary: 'Create a new order (supports Idempotency-Key header)',
+  summary: 'Create a new order (requires Idempotency-Key header)',
   security: [{ bearerAuth: [] }],
   request: {
     headers: idempotencyHeadersSchema,
@@ -130,8 +97,8 @@ registry.registerPath({
       description: 'Restaurant not found',
       content: { 'application/json': { schema: errorResponseSchema } },
     },
-    409: {
-      description: 'Idempotency key reused with a different request payload',
+    422: {
+      description: 'Idempotency key reused with different payload, or drop location required',
       content: { 'application/json': { schema: errorResponseSchema } },
     },
   },
@@ -141,11 +108,8 @@ registry.registerPath({
   method: 'get',
   path: '/api/orders',
   tags: ['Orders'],
-  summary: 'List orders scoped to the authenticated actor',
+  summary: 'List newest 50 orders scoped to the authenticated actor',
   security: [{ bearerAuth: [] }],
-  request: {
-    query: listOrdersQuerySchema,
-  },
   responses: {
     200: {
       description: 'List of orders',
@@ -162,15 +126,15 @@ registry.registerPath({
   method: 'get',
   path: '/api/orders/{id}',
   tags: ['Orders'],
-  summary: 'Get an order and its transition event history',
+  summary: 'Get an order by ID',
   security: [{ bearerAuth: [] }],
   request: {
     params: orderParamsSchema,
   },
   responses: {
     200: {
-      description: 'Order details with events',
-      content: { 'application/json': { schema: orderWithEventsResponseSchema } },
+      description: 'Order details',
+      content: { 'application/json': { schema: orderResponseSchema } },
     },
     401: {
       description: 'Unauthenticated',
@@ -189,7 +153,7 @@ registry.registerPath({
 
 registry.registerPath({
   method: 'post',
-  path: '/api/orders/{id}/transition',
+  path: '/api/orders/{id}/status',
   tags: ['Orders'],
   summary: 'Transition an order to a new status',
   security: [{ bearerAuth: [] }],
@@ -197,13 +161,13 @@ registry.registerPath({
     params: orderParamsSchema,
     body: {
       required: true,
-      content: { 'application/json': { schema: transitionOrderSchema } },
+      content: { 'application/json': { schema: updateOrderStatusSchema } },
     },
   },
   responses: {
     200: {
-      description: 'Order transitioned',
-      content: { 'application/json': { schema: orderWithEventsResponseSchema } },
+      description: 'Order updated',
+      content: { 'application/json': { schema: orderResponseSchema } },
     },
     400: {
       description: 'Validation error',
@@ -218,11 +182,11 @@ registry.registerPath({
       content: { 'application/json': { schema: errorResponseSchema } },
     },
     404: {
-      description: 'Order or rider not found',
+      description: 'Order not found',
       content: { 'application/json': { schema: errorResponseSchema } },
     },
     409: {
-      description: 'Invalid state transition',
+      description: 'Illegal state transition or payment required',
       content: { 'application/json': { schema: errorResponseSchema } },
     },
   },

@@ -3,16 +3,10 @@ import mongoose from 'mongoose';
 import type { AuthContext } from '../../middleware/auth.js';
 import { AppError } from '../../middleware/error.js';
 import { User } from '../auth/auth.model.js';
-import { Order, OrderEvent, type OrderDoc, type OrderEventDoc } from './orders.model.js';
-import type {
-  CreateOrderInput,
-  ListOrdersQuery,
-  SerializedOrder,
-  SerializedOrderEvent,
-  SerializedOrderWithEvents,
-  TransitionOrderInput,
-} from './orders.schema.js';
-import { assertTransitionAllowed } from './orders.stateMachine.js';
+import { Offer } from '../dispatch/dispatch.model.js';
+import { Order, type OrderDoc } from './orders.model.js';
+import type { CreateOrderInput, SerializedOrder } from './orders.schema.js';
+import { assertTransitionAllowed, type OrderStatus } from './orders.stateMachine.js';
 
 function isDuplicateKeyError(err: unknown): boolean {
   return (
@@ -23,67 +17,48 @@ function isDuplicateKeyError(err: unknown): boolean {
   );
 }
 
-function hashOrderRequest(input: CreateOrderInput): string {
+function hashOrderRequest(
+  restaurantId: string,
+  items: CreateOrderInput['items'],
+  drop: { lat: number; lng: number },
+): string {
   const canonical = JSON.stringify({
-    restaurant_id: input.restaurant_id,
-    items: input.items.map((item) => ({
+    restaurant_id: restaurantId,
+    items: items.map((item) => ({
       name: item.name,
       qty: item.qty,
-      unit_price_cents: item.unit_price_cents,
+      price: item.price,
     })),
-    dropoff: {
-      lat: input.dropoff.lat,
-      lng: input.dropoff.lng,
+    drop: {
+      lat: drop.lat,
+      lng: drop.lng,
     },
   });
   return createHash('sha256').update(canonical).digest('hex');
 }
 
-function serializeOrder(order: OrderDoc): SerializedOrder {
-  const result: SerializedOrder = {
+export function serializeOrder(order: OrderDoc): SerializedOrder {
+  return {
     id: order._id.toString(),
-    customer_id: order.customerId.toString(),
+    status: order.status,
+    total: order.total,
+    payment_status: order.paymentStatus,
     restaurant_id: order.restaurantId.toString(),
+    customer_id: order.customerId.toString(),
     rider_id: order.riderId ? order.riderId.toString() : null,
     items: order.items.map((item) => ({
       name: item.name,
       qty: item.qty,
-      unit_price_cents: item.unitPriceCents,
+      price: item.price,
     })),
-    total_cents: order.totalCents,
-    dropoff: {
-      lat: order.dropoff.lat,
-      lng: order.dropoff.lng,
+    drop: {
+      lat: order.drop.lat,
+      lng: order.drop.lng,
     },
-    status: order.status,
-    version: order.version,
+    eta_seconds: order.status === 'DELIVERED' ? 0 : null,
+    delay_reason: null,
     created_at: order.createdAt.toISOString(),
-    updated_at: order.updatedAt.toISOString(),
   };
-
-  if (order.cancelReason) {
-    result.cancel_reason = order.cancelReason;
-  }
-
-  return result;
-}
-
-function serializeOrderEvent(event: OrderEventDoc): SerializedOrderEvent {
-  const result: SerializedOrderEvent = {
-    id: event._id.toString(),
-    order_id: event.orderId.toString(),
-    from: event.from ?? null,
-    to: event.to,
-    actor_id: event.actorId.toString(),
-    actor_role: event.actorRole,
-    created_at: event.createdAt.toISOString(),
-  };
-
-  if (event.reason) {
-    result.reason = event.reason;
-  }
-
-  return result;
 }
 
 function assertOrderOwnership(order: OrderDoc, auth: AuthContext): void {
@@ -105,29 +80,48 @@ function assertOrderOwnership(order: OrderDoc, auth: AuthContext): void {
 function resolveIdempotentReplay(existing: OrderDoc, requestHash: string): SerializedOrder {
   if (existing.requestHash !== requestHash) {
     throw new AppError(
-      409,
-      'IDEMPOTENCY_CONFLICT',
+      422,
+      'IDEMPOTENCY_KEY_REUSED',
       'Idempotency-Key was already used with a different request payload',
     );
   }
   return serializeOrder(existing);
 }
 
+const STATUS_TIMESTAMP_FIELD: Partial<Record<OrderStatus, string>> = {
+  ACCEPTED: 'acceptedAt',
+  READY: 'readyAt',
+  PICKED_UP: 'pickedUpAt',
+  DELIVERED: 'deliveredAt',
+  CANCELLED: 'cancelledAt',
+};
+
 export async function createOrder(
   customerId: string,
   input: CreateOrderInput,
-  idempotencyKey?: string,
+  idempotencyKey: string,
 ): Promise<{ order: SerializedOrder; replayed: boolean }> {
-  const requestHash = idempotencyKey ? hashOrderRequest(input) : undefined;
-
-  if (idempotencyKey && requestHash) {
-    const existing = await Order.findOne({ customerId, idempotencyKey }).exec();
-    if (existing) {
-      return {
-        order: resolveIdempotentReplay(existing as OrderDoc, requestHash),
-        replayed: true,
-      };
+  let drop = input.drop;
+  if (!drop) {
+    const customer = await User.findById(customerId).select({ location: 1 }).lean().exec();
+    if (!customer?.location) {
+      throw new AppError(
+        422,
+        'DROP_REQUIRED',
+        'Drop location is required when no default customer location is saved',
+      );
     }
+    drop = { lat: customer.location.lat, lng: customer.location.lng };
+  }
+
+  const requestHash = hashOrderRequest(input.restaurant_id, input.items, drop);
+
+  const existing = await Order.findOne({ customerId, idempotencyKey }).exec();
+  if (existing) {
+    return {
+      order: resolveIdempotentReplay(existing as OrderDoc, requestHash),
+      replayed: true,
+    };
   }
 
   const restaurant = await User.findOne({ _id: input.restaurant_id, role: 'restaurant' })
@@ -135,102 +129,55 @@ export async function createOrder(
     .lean()
     .exec();
   if (!restaurant) {
-    throw new AppError(404, 'RESTAURANT_NOT_FOUND', 'Restaurant not found');
+    throw new AppError(404, 'NOT_FOUND', 'Restaurant not found');
   }
 
-  const totalCents = input.items.reduce((sum, item) => sum + item.qty * item.unit_price_cents, 0);
+  const total = input.items.reduce((sum, item) => sum + item.qty * item.price, 0);
 
-  const session = await mongoose.startSession();
   try {
-    let createdOrder: OrderDoc | null = null;
-
-    await session.withTransaction(async () => {
-      const [orderDoc] = await Order.create(
-        [
-          {
-            customerId: new mongoose.Types.ObjectId(customerId),
-            restaurantId: new mongoose.Types.ObjectId(input.restaurant_id),
-            items: input.items.map((item) => ({
-              name: item.name,
-              qty: item.qty,
-              unitPriceCents: item.unit_price_cents,
-            })),
-            totalCents,
-            dropoff: input.dropoff,
-            status: 'PENDING_PAYMENT',
-            version: 1,
-            ...(idempotencyKey ? { idempotencyKey, requestHash } : {}),
-          },
-        ],
-        { session },
-      );
-
-      if (!orderDoc) {
-        throw new Error('Failed to create order document');
-      }
-
-      await OrderEvent.create(
-        [
-          {
-            orderId: orderDoc._id,
-            from: null,
-            to: 'PENDING_PAYMENT',
-            actorId: new mongoose.Types.ObjectId(customerId),
-            actorRole: 'customer',
-          },
-        ],
-        { session },
-      );
-
-      createdOrder = orderDoc as OrderDoc;
+    const orderDoc = await Order.create({
+      customerId: new mongoose.Types.ObjectId(customerId),
+      restaurantId: new mongoose.Types.ObjectId(input.restaurant_id),
+      riderId: null,
+      items: input.items.map((item) => ({
+        name: item.name,
+        qty: item.qty,
+        price: item.price,
+      })),
+      total,
+      drop,
+      status: 'PLACED',
+      paymentStatus: 'PENDING',
+      idempotencyKey,
+      requestHash,
     });
 
-    if (!createdOrder) {
-      throw new Error('Order creation transaction completed without an order document');
-    }
-
-    return { order: serializeOrder(createdOrder), replayed: false };
+    return { order: serializeOrder(orderDoc as OrderDoc), replayed: false };
   } catch (err) {
-    if (idempotencyKey && requestHash && isDuplicateKeyError(err)) {
-      const existing = await Order.findOne({ customerId, idempotencyKey }).exec();
-      if (existing) {
+    if (isDuplicateKeyError(err)) {
+      const winner = await Order.findOne({ customerId, idempotencyKey }).exec();
+      if (winner) {
         return {
-          order: resolveIdempotentReplay(existing as OrderDoc, requestHash),
+          order: resolveIdempotentReplay(winner as OrderDoc, requestHash),
           replayed: true,
         };
       }
     }
     throw err;
-  } finally {
-    await session.endSession();
   }
 }
 
-export async function getOrderById(
-  orderId: string,
-  auth: AuthContext,
-): Promise<SerializedOrderWithEvents> {
+export async function getOrderById(orderId: string, auth: AuthContext): Promise<SerializedOrder> {
   const order = await Order.findById(orderId).exec();
   if (!order) {
-    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+    throw new AppError(404, 'NOT_FOUND', 'Order not found');
   }
 
   assertOrderOwnership(order as OrderDoc, auth);
-
-  const events = await OrderEvent.find({ orderId: order._id })
-    .sort({ createdAt: 1, _id: 1 })
-    .exec();
-
-  return {
-    ...serializeOrder(order as OrderDoc),
-    events: events.map((event) => serializeOrderEvent(event as OrderEventDoc)),
-  };
+  return serializeOrder(order as OrderDoc);
 }
 
-export async function listOrders(
-  auth: AuthContext,
-  query: ListOrdersQuery,
-): Promise<{ orders: SerializedOrder[]; next_cursor: string | null }> {
+export async function listOrders(auth: AuthContext): Promise<{ orders: SerializedOrder[] }> {
   const filter: Record<string, unknown> = {};
 
   if (auth.role === 'customer') {
@@ -241,108 +188,85 @@ export async function listOrders(
     filter.riderId = new mongoose.Types.ObjectId(auth.userId);
   }
 
-  if (query.status) {
-    filter.status = query.status;
-  }
-  if (query.cursor) {
-    filter._id = { $lt: new mongoose.Types.ObjectId(query.cursor) };
-  }
-
-  const docs = await Order.find(filter)
-    .sort({ _id: -1 })
-    .limit(query.limit + 1)
-    .exec();
-
-  const hasMore = docs.length > query.limit;
-  const page = hasMore ? docs.slice(0, query.limit) : docs;
-  const lastDoc = hasMore ? page[page.length - 1] : undefined;
-  const nextCursor = lastDoc ? lastDoc._id.toString() : null;
+  const docs = await Order.find(filter).sort({ createdAt: -1, _id: -1 }).limit(50).exec();
 
   return {
-    orders: page.map((doc) => serializeOrder(doc as OrderDoc)),
-    next_cursor: nextCursor,
+    orders: docs.map((doc) => serializeOrder(doc as OrderDoc)),
   };
 }
 
-export async function transitionOrder(
+export async function updateOrderStatus(
   orderId: string,
   auth: AuthContext,
-  input: TransitionOrderInput,
-): Promise<SerializedOrderWithEvents> {
-  if (input.to === 'ASSIGNED' && input.rider_id) {
-    const rider = await User.findOne({ _id: input.rider_id, role: 'rider' })
-      .select({ _id: 1 })
-      .lean()
-      .exec();
-    if (!rider) {
-      throw new AppError(404, 'RIDER_NOT_FOUND', 'Rider not found');
-    }
-  }
-
+  targetStatus: OrderStatus,
+): Promise<SerializedOrder> {
   const session = await mongoose.startSession();
   try {
-    let result: SerializedOrderWithEvents | null = null;
+    let result: SerializedOrder | null = null;
 
     await session.withTransaction(async () => {
       const order = await Order.findById(orderId).session(session).exec();
       if (!order) {
-        throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+        throw new AppError(404, 'NOT_FOUND', 'Order not found');
       }
 
       assertOrderOwnership(order as OrderDoc, auth);
-      assertTransitionAllowed(order.status, input.to, auth.role);
+      assertTransitionAllowed(order.status, targetStatus, auth.role);
+
+      if (targetStatus === 'ACCEPTED' && order.paymentStatus !== 'PAID') {
+        throw new AppError(
+          409,
+          'PAYMENT_REQUIRED',
+          'Order payment must be completed before accepting',
+        );
+      }
 
       const updateFields: Record<string, unknown> = {
-        status: input.to,
+        status: targetStatus,
       };
-      if (input.to === 'CANCELLED' && input.reason) {
-        updateFields.cancelReason = input.reason;
+      const tsField = STATUS_TIMESTAMP_FIELD[targetStatus];
+      if (tsField) {
+        updateFields[tsField] = new Date();
       }
-      if (input.to === 'ASSIGNED' && input.rider_id) {
-        updateFields.riderId = new mongoose.Types.ObjectId(input.rider_id);
+      if (targetStatus === 'CANCELLED' && order.paymentStatus === 'PAID') {
+        updateFields.paymentStatus = 'REFUND_PENDING';
       }
 
       const updated = await Order.findOneAndUpdate(
         { _id: order._id, status: order.status },
-        { $set: updateFields, $inc: { version: 1 } },
+        { $set: updateFields },
         { returnDocument: 'after', session },
       ).exec();
 
       if (!updated) {
         throw new AppError(
           409,
-          'INVALID_TRANSITION',
+          'ILLEGAL_TRANSITION',
           'Order state changed concurrently; please retry',
         );
       }
 
-      await OrderEvent.create(
-        [
-          {
-            orderId: order._id,
-            from: order.status,
-            to: input.to,
-            actorId: new mongoose.Types.ObjectId(auth.userId),
-            actorRole: auth.role,
-            ...(input.reason ? { reason: input.reason } : {}),
-          },
-        ],
-        { session },
-      );
+      if (targetStatus === 'CANCELLED' || targetStatus === 'DELIVERED') {
+        await Offer.updateMany(
+          { orderId: order._id, status: 'PENDING' },
+          { $set: { status: 'CANCELLED' } },
+          { session },
+        ).exec();
 
-      const events = await OrderEvent.find({ orderId: order._id })
-        .sort({ createdAt: 1, _id: 1 })
-        .session(session)
-        .exec();
+        if (order.riderId) {
+          await User.updateOne(
+            { _id: order.riderId, load: { $gt: 0 } },
+            { $inc: { load: -1 } },
+            { session },
+          ).exec();
+        }
+      }
 
-      result = {
-        ...serializeOrder(updated as OrderDoc),
-        events: events.map((event) => serializeOrderEvent(event as OrderEventDoc)),
-      };
+      result = serializeOrder(updated as OrderDoc);
     });
 
     if (!result) {
-      throw new Error('Order transition transaction completed without a result');
+      throw new Error('Order status transaction completed without a result');
     }
 
     return result;
