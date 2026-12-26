@@ -2,12 +2,25 @@ import mongoose from 'mongoose';
 import { getEnv } from './env.js';
 import { logger } from './logger.js';
 
+function redactMongoUri(uri: string): string {
+  return uri.replace(/(mongodb(?:\+srv)?:\/\/)([^@/]+@)/, '$1***@');
+}
+
 export async function connectDb(uri: string = getEnv().MONGODB_URI): Promise<typeof mongoose> {
   if (mongoose.connection.readyState === 1) {
     return mongoose;
   }
   mongoose.set('strictQuery', true);
-  await mongoose.connect(uri);
+  try {
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: process.env.NODE_ENV === 'test' ? 5000 : 10000,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Failed to connect to MongoDB at ${redactMongoUri(uri)}: ${message}. Ensure MongoDB is running as replica set rs0 and MONGO_PORT matches your .env.`,
+    );
+  }
   logger.info('MongoDB connected');
   return mongoose;
 }
