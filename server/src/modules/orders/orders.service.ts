@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
+import { logger } from '../../config/logger.js';
+import { getRedis } from '../../config/redis.js';
+import { enqueueDispatch } from '../../jobs/queues.js';
 import type { AuthContext } from '../../middleware/auth.js';
 import { AppError } from '../../middleware/error.js';
 import { User } from '../auth/auth.model.js';
 import { Offer } from '../dispatch/dispatch.model.js';
+import { riderOrdersKey } from '../riders/riders.service.js';
 import { Order, type OrderDoc } from './orders.model.js';
 import type { CreateOrderInput, SerializedOrder } from './orders.schema.js';
 import { assertTransitionAllowed, type OrderStatus } from './orders.stateMachine.js';
@@ -201,6 +205,7 @@ export async function updateOrderStatus(
   targetStatus: OrderStatus,
 ): Promise<SerializedOrder> {
   const session = await mongoose.startSession();
+  let releasedRiderId: string | null = null;
   try {
     let result: SerializedOrder | null = null;
 
@@ -259,6 +264,7 @@ export async function updateOrderStatus(
             { $inc: { load: -1 } },
             { session },
           ).exec();
+          releasedRiderId = order.riderId.toString();
         }
       }
 
@@ -267,6 +273,25 @@ export async function updateOrderStatus(
 
     if (!result) {
       throw new Error('Order status transaction completed without a result');
+    }
+
+    if (targetStatus === 'READY') {
+      try {
+        await enqueueDispatch(orderId);
+      } catch (err) {
+        logger.error({ err, orderId }, 'Failed to enqueue dispatch after READY');
+      }
+    }
+
+    if (releasedRiderId && (targetStatus === 'CANCELLED' || targetStatus === 'DELIVERED')) {
+      try {
+        await getRedis().srem(riderOrdersKey(releasedRiderId), orderId);
+      } catch (err) {
+        logger.error(
+          { err, orderId, riderId: releasedRiderId },
+          'Failed to remove order from Redis active set',
+        );
+      }
     }
 
     return result;

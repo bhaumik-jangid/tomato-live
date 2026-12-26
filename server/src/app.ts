@@ -11,6 +11,7 @@ import { buildOpenApiDocument } from './config/openapi.js';
 import { getRedisStatus } from './config/redis.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { createDispatchRouter } from './modules/dispatch/dispatch.routes.js';
 import { createEvalRouter } from './modules/eval/eval.routes.js';
 import { createOrdersRouter } from './modules/orders/orders.routes.js';
 import { createPaymentsRouter } from './modules/payments/payments.routes.js';
@@ -66,6 +67,7 @@ export function createApp(): express.Express {
   app.use('/api', createEvalRouter());
   app.use('/api', createOrdersRouter());
   app.use('/api', createRidersRouter());
+  app.use('/api', createDispatchRouter());
 
   const openApiDoc = buildOpenApiDocument();
   app.get('/docs/openapi.json', (_req, res) => {
