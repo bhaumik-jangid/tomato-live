@@ -30,6 +30,7 @@ export async function pingRiderLocation(
   const activeOrderIds = await redis.smembers(riderOrdersKey(riderId));
   if (activeOrderIds.length > 0) {
     const payload = JSON.stringify({
+      type: 'location',
       lat: location.lat,
       lng: location.lng,
       at: new Date(nowMs).toISOString(),
