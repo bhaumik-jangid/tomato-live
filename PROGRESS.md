@@ -3,10 +3,10 @@
 ## Done
 
 - **Phase 0 (`feature/foundation`)**: npm workspaces (`server`, `web`), strict TypeScript ESM config, `.npmrc` (`save-exact=true`), `compose.yml` (`mongo:8.0` single-node `rs0` + `redis:7.4-alpine` with AOF & `noeviction`), Zod env loader, Pino logger with redaction, standardized error middleware, Helmet (CSP allowing OpenStreetMap tiles), `GET /health`, worker entry stub, health/404 Vitest tests, GitHub Actions CI workflow.
+- **Phase 1 (`feature/auth`)**: `users` Mongoose model & indexes, `bcryptjs` (cost 10) + HS256 JWT (12h normal / 24h eval), `requireAuth`/`requireRole`/`requireSelfParam`, Zod `validate` middleware, `createAuthRateLimiter` (10/min/IP), `/api/auth/register`, `/api/auth/login`, `/api/restaurants`, `/api/eval/actors` (gated by `EVAL_MODE=true`), Zod-to-OpenAPI docs at `/docs` & `/docs/openapi.json`, idempotent `scripts/seed-admin.ts`, integration tests (`auth.test.ts`, `eval.test.ts`).
 
 ## Pending
 
-- Phase 1: `feature/auth` (users, roles, JWT, admin seed, `/docs`, eval actors)
 - Phase 2: `feature/orders`
 - Phase 3: `feature/payments`
 - Phase 4: `feature/locations`
