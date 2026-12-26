@@ -13,10 +13,10 @@
 - **Phase 8a (`feature/web`)**: Login, Register, Customer Restaurants & New Order (auto `Idempotency-Key`, no payment button), Customer My Orders (5 s polling, cancel on `PLACED`), and Customer Live Tracking (`fetch` SSE stream with `Authorization` header, reconnect banner, Leaflet + OSM map with visible attribution, ETA, and Support Q&A box); every screen handles loading, empty, error+Retry, and success states.
 - **Phase 8b (`feature/web`)**: Restaurant Queue (5 s polling, `Accept` disabled until `PAID`, `Ready`, `Reject`) and Rider Home (3 s offers polling with local 30 s countdown + `Accept`, 5 s assigned orders polling with `Picked up`/`Delivered`, and start/stop simulated movement pinging every 2 s); all four states on each screen, zero server changes.
 - **Phase 8c (`feature/web`)**: Admin Console (`/admin`, admin-only) with Delayed Orders table (`order_id`, `status`, `reason`, `minutes_late`) and Orders table with status filter; both refresh every 5 s with loading, empty, error+Retry, and success states; zero server changes.
+- **Phase 9 (`feature/simulator`)**: End-to-end API load simulator (`scripts/simulate.ts`, `npm run simulate -- --orders 300`) using eval actors, signed payment webhooks, 5 s rider pings/offer accept/pickup/delivery, and MongoDB server-data invariant checks. Verified 300 orders over 2 min with 100 riders: `delivered_orders=300`, `unassigned_orders=0`, `double_assignments=0`, `over_capacity=0`, `errors=0`, `offer_latency_p95_ms=4797`.
 
 ## Pending
 
-- Phase 9: `feature/simulator`
 - Phase 10: `feature/deploy`
 - Phase 11: `feature/submission`
 
