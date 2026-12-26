@@ -275,6 +275,10 @@ export async function acceptOffer(
         return;
       }
 
+      if (offer.status === 'EXPIRED') {
+        throw new AppError(409, 'OFFER_EXPIRED', 'Offer has expired');
+      }
+
       if (offer.status !== 'PENDING') {
         throw new AppError(409, 'OFFER_NOT_AVAILABLE', 'Offer is no longer available');
       }
