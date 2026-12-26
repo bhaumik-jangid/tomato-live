@@ -3,11 +3,12 @@ import {
   ApiError,
   acceptOfferApi,
   listOrdersApi,
+  listRestaurantsApi,
   listRiderOffersApi,
   pingRiderLocationApi,
   updateOrderStatusApi,
 } from '../api/client';
-import type { LatLng, OfferItem, Order, OrderStatus } from '../api/types';
+import type { LatLng, OfferItem, Order, OrderStatus, Restaurant } from '../api/types';
 import { Layout } from '../components/Layout';
 import {
   EmptyState,
@@ -20,9 +21,82 @@ import { useAuth } from '../hooks/useAuth';
 
 const OFFER_TTL_SECONDS = 30;
 
+interface StoredSimState {
+  running: boolean;
+  lat: number;
+  lng: number;
+  pingCount: number;
+}
+
+function simStorageKey(riderId: string): string {
+  return `tomato_live_rider_sim:${riderId}`;
+}
+
+function readStoredSim(riderId: string): StoredSimState | null {
+  if (!riderId) return null;
+  try {
+    const raw = sessionStorage.getItem(simStorageKey(riderId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSimState>;
+    if (
+      typeof parsed.running === 'boolean' &&
+      typeof parsed.lat === 'number' &&
+      Number.isFinite(parsed.lat) &&
+      parsed.lat >= -90 &&
+      parsed.lat <= 90 &&
+      typeof parsed.lng === 'number' &&
+      Number.isFinite(parsed.lng) &&
+      parsed.lng >= -180 &&
+      parsed.lng <= 180
+    ) {
+      return {
+        running: parsed.running,
+        lat: parsed.lat,
+        lng: parsed.lng,
+        pingCount: typeof parsed.pingCount === 'number' && parsed.pingCount >= 0 ? parsed.pingCount : 0,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSim(riderId: string, state: StoredSimState | null): void {
+  if (!riderId) return;
+  try {
+    if (!state) {
+      sessionStorage.removeItem(simStorageKey(riderId));
+    } else {
+      sessionStorage.setItem(simStorageKey(riderId), JSON.stringify(state));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function parseCoords(latStr: string, lngStr: string): LatLng | null {
+  if (!latStr.trim() || !lngStr.trim()) return null;
+  const lat = Number(latStr);
+  const lng = Number(lngStr);
+  if (
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+  return { lat, lng };
+}
+
 export function RiderHomePage() {
   const { token, user } = useAuth();
   const riderId = user?.id ?? '';
+
+  const initialSim = readStoredSim(riderId);
 
   const [offers, setOffers] = useState<OfferItem[]>([]);
   const [offersLoading, setOffersLoading] = useState(true);
@@ -34,27 +108,54 @@ export function RiderHomePage() {
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersError, setOrdersError] = useState<string | null>(null);
 
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [selectedRestaurantId, setSelectedRestaurantId] = useState('');
+
   const [pendingOfferId, setPendingOfferId] = useState<string | null>(null);
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
-  // Simulated movement state
-  const [simRunning, setSimRunning] = useState(false);
-  const [simLat, setSimLat] = useState('28.6139');
-  const [simLng, setSimLng] = useState('77.2090');
-  const [pingCount, setPingCount] = useState(0);
+  // Simulated movement state (restored from sessionStorage; no hardcoded fallback coords)
+  const [simRunning, setSimRunning] = useState<boolean>(initialSim?.running ?? false);
+  const [simLat, setSimLat] = useState<string>(initialSim ? initialSim.lat.toFixed(5) : '');
+  const [simLng, setSimLng] = useState<string>(initialSim ? initialSim.lng.toFixed(5) : '');
+  const [pingCount, setPingCount] = useState<number>(initialSim?.pingCount ?? 0);
   const [lastPing, setLastPing] = useState<{ lat: number; lng: number; at: string } | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
-  const simPosRef = useRef<LatLng>({ lat: 28.6139, lng: 77.209 });
+
+  const simPosRef = useRef<LatLng | null>(
+    initialSim ? { lat: initialSim.lat, lng: initialSim.lng } : null,
+  );
+  const pingCountRef = useRef<number>(initialSim?.pingCount ?? 0);
   const activeOrderRef = useRef<Order | null>(null);
 
+  const validCoords = parseCoords(simLat, simLng);
   const activeOrder =
     orders.find((o) => o.status === 'READY' || o.status === 'PICKED_UP') ?? null;
 
   useEffect(() => {
     activeOrderRef.current = activeOrder;
   }, [activeOrder]);
+
+  useEffect(() => {
+    pingCountRef.current = pingCount;
+  }, [pingCount]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    listRestaurantsApi(token)
+      .then((res) => {
+        if (!cancelled) setRestaurants(res.restaurants);
+      })
+      .catch(() => {
+        // Non-blocking: rider can still enter lat/lng manually
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   const loadOffers = useCallback(
     async (showSpinner = false) => {
@@ -112,27 +213,22 @@ export function RiderHomePage() {
     };
   }, [loadOffers, loadOrders]);
 
-  // Simulated movement loop: ping every 2 s
+  // Simulated movement loop: ping every 2 s (hold position when idle with no assigned order)
   useEffect(() => {
-    if (!simRunning || !token || !riderId) return;
+    if (!simRunning || !token || !riderId || !simPosRef.current) return;
 
     let cancelled = false;
     const stepAndPing = async () => {
-      if (cancelled) return;
+      if (cancelled || !simPosRef.current) return;
       const current = simPosRef.current;
       const target = activeOrderRef.current?.drop;
-      let nextPos: LatLng;
-      if (target) {
-        nextPos = {
-          lat: current.lat + (target.lat - current.lat) * 0.2,
-          lng: current.lng + (target.lng - current.lng) * 0.2,
-        };
-      } else {
-        nextPos = {
-          lat: current.lat + 0.0005,
-          lng: current.lng + 0.0005,
-        };
-      }
+      const nextPos: LatLng = target
+        ? {
+            lat: current.lat + (target.lat - current.lat) * 0.2,
+            lng: current.lng + (target.lng - current.lng) * 0.2,
+          }
+        : current;
+
       simPosRef.current = nextPos;
       setSimLat(nextPos.lat.toFixed(5));
       setSimLng(nextPos.lng.toFixed(5));
@@ -140,9 +236,17 @@ export function RiderHomePage() {
       try {
         await pingRiderLocationApi(token, riderId, nextPos);
         if (!cancelled) {
-          setPingCount((c) => c + 1);
+          const nextCount = pingCountRef.current + 1;
+          pingCountRef.current = nextCount;
+          setPingCount(nextCount);
           setLastPing({ ...nextPos, at: new Date().toLocaleTimeString() });
           setSimError(null);
+          writeStoredSim(riderId, {
+            running: true,
+            lat: nextPos.lat,
+            lng: nextPos.lng,
+            pingCount: nextCount,
+          });
         }
       } catch (err) {
         if (!cancelled) {
@@ -159,19 +263,68 @@ export function RiderHomePage() {
     };
   }, [simRunning, token, riderId]);
 
+  const handleRestaurantPick = (restaurantId: string) => {
+    setSelectedRestaurantId(restaurantId);
+    const chosen = restaurants.find((r) => r.id === restaurantId);
+    if (!chosen) return;
+    setSimLat(chosen.location.lat.toFixed(5));
+    setSimLng(chosen.location.lng.toFixed(5));
+    setSimError(null);
+    simPosRef.current = { lat: chosen.location.lat, lng: chosen.location.lng };
+    writeStoredSim(riderId, {
+      running: false,
+      lat: chosen.location.lat,
+      lng: chosen.location.lng,
+      pingCount: pingCountRef.current,
+    });
+  };
+
+  const handleCoordChange = (nextLat: string, nextLng: string) => {
+    setSimLat(nextLat);
+    setSimLng(nextLng);
+    setSelectedRestaurantId('');
+    const parsed = parseCoords(nextLat, nextLng);
+    if (parsed) {
+      simPosRef.current = parsed;
+      writeStoredSim(riderId, {
+        running: false,
+        lat: parsed.lat,
+        lng: parsed.lng,
+        pingCount: pingCountRef.current,
+      });
+    } else {
+      simPosRef.current = null;
+      writeStoredSim(riderId, null);
+    }
+  };
+
   const toggleSimulation = () => {
     if (simRunning) {
       setSimRunning(false);
+      if (simPosRef.current) {
+        writeStoredSim(riderId, {
+          running: false,
+          lat: simPosRef.current.lat,
+          lng: simPosRef.current.lng,
+          pingCount: pingCountRef.current,
+        });
+      }
       return;
     }
-    const lat = Number(simLat);
-    const lng = Number(simLng);
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-      setSimError('Enter valid starting latitude (-90..90) and longitude (-180..180).');
+
+    const parsed = parseCoords(simLat, simLng);
+    if (!parsed) {
+      setSimError('Set valid starting latitude (-90..90) and longitude (-180..180) first.');
       return;
     }
     setSimError(null);
-    simPosRef.current = { lat, lng };
+    simPosRef.current = parsed;
+    writeStoredSim(riderId, {
+      running: true,
+      lat: parsed.lat,
+      lng: parsed.lng,
+      pingCount: pingCountRef.current,
+    });
     setSimRunning(true);
   };
 
@@ -237,43 +390,72 @@ export function RiderHomePage() {
             <div>
               <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Simulated Movement</h2>
               <p className="muted" style={{ margin: '0.2rem 0 0', fontSize: '0.82rem' }}>
-                Pings <code className="mono">POST /api/riders/:id/location</code> every 2 s toward
-                your active drop.
+                Pings <code className="mono">POST /api/riders/:id/location</code> every 2 s. Holds
+                position when idle; moves toward the active drop once assigned.
               </p>
             </div>
             <button
               type="button"
               className={`btn btn-sm ${simRunning ? 'btn-danger' : 'btn-primary'}`}
+              disabled={!simRunning && !validCoords}
               onClick={toggleSimulation}
             >
               {simRunning ? 'Stop simulated movement' : 'Start simulated movement'}
             </button>
           </div>
 
+          <div className="field">
+            <label htmlFor="sim-restaurant">Fill coordinates from restaurant</label>
+            <select
+              id="sim-restaurant"
+              value={selectedRestaurantId}
+              onChange={(e) => handleRestaurantPick(e.target.value)}
+              disabled={simRunning || restaurants.length === 0}
+            >
+              <option value="">
+                {restaurants.length === 0 ? 'No restaurants loaded' : 'Choose a restaurant…'}
+              </option>
+              {restaurants.map((rest) => (
+                <option key={rest.id} value={rest.id}>
+                  {rest.name} ({rest.location.lat.toFixed(4)}, {rest.location.lng.toFixed(4)})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="row" style={{ flexWrap: 'nowrap' }}>
             <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="sim-lat">Latitude</label>
+              <label htmlFor="sim-lat">Start Latitude</label>
               <input
                 id="sim-lat"
                 type="number"
                 step="any"
+                placeholder="e.g. 30.9"
                 value={simLat}
-                onChange={(e) => setSimLat(e.target.value)}
+                onChange={(e) => handleCoordChange(e.target.value, simLng)}
                 disabled={simRunning}
               />
             </div>
             <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="sim-lng">Longitude</label>
+              <label htmlFor="sim-lng">Start Longitude</label>
               <input
                 id="sim-lng"
                 type="number"
                 step="any"
+                placeholder="e.g. 75.85"
                 value={simLng}
-                onChange={(e) => setSimLng(e.target.value)}
+                onChange={(e) => handleCoordChange(simLat, e.target.value)}
                 disabled={simRunning}
               />
             </div>
           </div>
+
+          {!simRunning && !validCoords && (
+            <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+              Enter valid latitude (-90..90) and longitude (-180..180), or choose a restaurant
+              above, to enable Start.
+            </p>
+          )}
 
           {simError && (
             <div className="banner banner-error" role="alert">
@@ -301,7 +483,7 @@ export function RiderHomePage() {
           {!offersLoading && !offersError && offers.length === 0 && (
             <EmptyState
               title="No offers"
-              description="Start simulated movement so dispatch can locate you nearby."
+              description="Start simulated movement near the restaurant so dispatch can locate you."
             />
           )}
           {!offersLoading && !offersError && offers.length > 0 && (
