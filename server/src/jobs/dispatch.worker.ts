@@ -1,8 +1,9 @@
-import { Worker } from 'bullmq';
+import { DelayedError, Worker } from 'bullmq';
 import { logger } from '../config/logger.js';
 import { dispatchOrder, expireOffer } from '../modules/dispatch/dispatch.service.js';
 import {
   DISPATCH_QUEUE_NAME,
+  NO_CANDIDATE_RETRY_MS,
   OFFER_EXPIRY_QUEUE_NAME,
   createBullMqConnection,
   type DispatchJobData,
@@ -19,8 +20,13 @@ export function startDispatchWorkers(): DispatchWorkerHandle {
 
   const dispatchWorker = new Worker<DispatchJobData>(
     DISPATCH_QUEUE_NAME,
-    async (job) => {
-      await dispatchOrder(job.data.orderId);
+    async (job, token) => {
+      const queueWaitMs = Math.max(0, Date.now() - job.timestamp);
+      const result = await dispatchOrder(job.data.orderId, { queueWaitMs, inWorker: true });
+      if (result.reason === 'no_candidate') {
+        await job.moveToDelayed(Date.now() + NO_CANDIDATE_RETRY_MS, token);
+        throw new DelayedError();
+      }
     },
     {
       connection: dispatchConn,

@@ -6,7 +6,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { connectDb, disconnectDb } from '../src/config/db.js';
 import { connectRedis, disconnectRedis, getRedis } from '../src/config/redis.js';
-import { closeQueues } from '../src/jobs/queues.js';
+import { Worker } from 'bullmq';
+import {
+  DISPATCH_QUEUE_NAME,
+  closeQueues,
+  createBullMqConnection,
+  enqueueDispatch,
+  getDispatchQueue,
+} from '../src/jobs/queues.js';
+import { startDispatchWorkers } from '../src/jobs/dispatch.worker.js';
 import { rebuildRiderOrderSets, sweepDispatch } from '../src/jobs/sweeper.js';
 import { AppError } from '../src/middleware/error.js';
 import { User } from '../src/modules/auth/auth.model.js';
@@ -330,5 +338,95 @@ describe('Dispatch, Offers & Race Safety (SPEC §5, §6, §8.4, §10)', () => {
     const rebuilt = await rebuildRiderOrderSets();
     expect(rebuilt).toBe(1);
     expect(await getRedis().smembers(riderOrdersKey(rider.id))).toEqual([order._id.toString()]);
+  });
+
+  it('keeps at most one waiting/delayed dispatch job per unassignable order across sweeps and worker cycles', async () => {
+    const customer = await createActor('customer');
+    const restaurant = await createActor('restaurant');
+    const order = await createReadyOrder(customer.id, restaurant.id);
+    const orderId = order._id.toString();
+
+    const queue = getDispatchQueue();
+    const workers = startDispatchWorkers();
+    try {
+      await enqueueDispatch(orderId);
+      // Wait for worker to process the job and move it to delayed
+      await new Promise((r) => setTimeout(r, 400));
+
+      // Run multiple sweeps while the job is delayed
+      for (let i = 0; i < 4; i += 1) {
+        await sweepDispatch(new Date());
+      }
+
+      const jobs = await queue.getJobs(['waiting', 'delayed', 'active']);
+      const forOrder = jobs.filter((j) => j.data.orderId === orderId);
+      expect(forOrder).toHaveLength(1);
+      expect(forOrder[0]?.id).toBe(`dispatch-${orderId}`);
+      expect(await forOrder[0]?.getState()).toBe('delayed');
+    } finally {
+      await workers.stop();
+    }
+  });
+
+  it('recovers a lost dispatch job when sweepDispatch runs', async () => {
+    const customer = await createActor('customer');
+    const restaurant = await createActor('restaurant');
+    const order = await createReadyOrder(customer.id, restaurant.id);
+    const orderId = order._id.toString();
+
+    const queue = getDispatchQueue();
+    await enqueueDispatch(orderId);
+    const job = await queue.getJob(`dispatch-${orderId}`);
+    expect(job).toBeDefined();
+    await job!.remove();
+
+    expect(await queue.getJob(`dispatch-${orderId}`)).toBeUndefined();
+
+    const sweep = await sweepDispatch(new Date());
+    expect(sweep.requeuedCount).toBe(1);
+
+    const recovered = await queue.getJob(`dispatch-${orderId}`);
+    expect(recovered).toBeDefined();
+    expect(recovered?.data.orderId).toBe(orderId);
+  });
+
+  it('removes a failed dispatch job (removeOnFail: true) so sweepDispatch can re-enqueue it', async () => {
+    const customer = await createActor('customer');
+    const restaurant = await createActor('restaurant');
+    const order = await createReadyOrder(customer.id, restaurant.id);
+    const orderId = order._id.toString();
+
+    const queue = getDispatchQueue();
+    const failConn = createBullMqConnection();
+    const failWorker = new Worker(
+      DISPATCH_QUEUE_NAME,
+      async () => {
+        throw new Error('Forced dispatch failure');
+      },
+      { connection: failConn, concurrency: 1 },
+    );
+
+    try {
+      const failedPromise = new Promise<void>((resolve) => {
+        failWorker.once('failed', () => resolve());
+      });
+
+      await enqueueDispatch(orderId);
+      await failedPromise;
+      await new Promise((r) => setTimeout(r, 100));
+
+      // Because removeOnFail: true, the failed job no longer blocks dispatch-${orderId}
+      expect(await queue.getJob(`dispatch-${orderId}`)).toBeUndefined();
+
+      const sweep = await sweepDispatch(new Date());
+      expect(sweep.requeuedCount).toBe(1);
+
+      const requeued = await queue.getJob(`dispatch-${orderId}`);
+      expect(requeued).toBeDefined();
+      expect(requeued?.data.orderId).toBe(orderId);
+    } finally {
+      await failWorker.close();
+      await failConn.quit();
+    }
   });
 });
