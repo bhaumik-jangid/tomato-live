@@ -38,6 +38,8 @@ function isWriteConflictError(err: unknown): boolean {
 export interface DispatchOptions {
   now?: Date;
   skipEnqueue?: boolean;
+  queueWaitMs?: number;
+  inWorker?: boolean;
 }
 
 export interface DispatchResult {
@@ -47,30 +49,72 @@ export interface DispatchResult {
   reason?: 'not_eligible' | 'already_offered' | 'no_candidate';
 }
 
+// Per-order no_candidate retry counter for Stage 1 latency diagnostics.
+const noCandidateRetryCounts = new Map<string, number>();
+
 export async function dispatchOrder(
   orderId: string,
   options: DispatchOptions = {},
 ): Promise<DispatchResult> {
+  const jobStartMs = Date.now();
+  const queueWaitMs = options.queueWaitMs ?? 0;
+  let candidatesTotal = 0;
+  let candidatesExamined = 0;
+  let dbTimeMs = 0;
+  let txRetries = 0;
   const now = options.now ?? new Date();
+
+  const logTiming = (
+    outcome: 'offered' | 'not_eligible' | 'already_offered' | 'no_candidate',
+    extra: Record<string, unknown> = {},
+  ): void => {
+    logger.info(
+      {
+        orderId,
+        outcome,
+        queueWaitMs,
+        candidatesTotal,
+        candidatesExamined,
+        dbTimeMs: Math.round(dbTimeMs),
+        txRetries,
+        noCandidateRetries: noCandidateRetryCounts.get(orderId) ?? 0,
+        totalMs: Date.now() - jobStartMs,
+        ...extra,
+      },
+      'Dispatch job timing',
+    );
+  };
+
+  let t = Date.now();
   const order = await Order.findById(orderId)
-    .select({ status: 1, riderId: 1, restaurantId: 1, triedRiderIds: 1 })
+    .select({ status: 1, riderId: 1, restaurantId: 1, triedRiderIds: 1, readyAt: 1 })
     .lean()
     .exec();
+  dbTimeMs += Date.now() - t;
 
   if (!order || order.status !== 'READY' || order.riderId !== null) {
+    logTiming('not_eligible');
     return { offered: false, reason: 'not_eligible' };
   }
 
+  t = Date.now();
   const existingPending = await Offer.findOne({ orderId: order._id, status: 'PENDING' })
     .select({ _id: 1 })
     .lean()
     .exec();
+  dbTimeMs += Date.now() - t;
   if (existingPending) {
+    logTiming('already_offered');
     return { offered: false, reason: 'already_offered' };
   }
 
+  t = Date.now();
   const restaurant = await User.findById(order.restaurantId).select({ location: 1 }).lean().exec();
+  dbTimeMs += Date.now() - t;
   if (!restaurant?.location) {
+    const retries = (noCandidateRetryCounts.get(orderId) ?? 0) + 1;
+    noCandidateRetryCounts.set(orderId, retries);
+    logTiming('no_candidate');
     return { offered: false, reason: 'no_candidate' };
   }
 
@@ -84,10 +128,12 @@ export async function dispatchOrder(
     'km',
     'ASC',
   )) as string[];
+  candidatesTotal = rawCandidates.length;
 
   const triedSet = new Set(order.triedRiderIds.map((id) => id.toString()));
 
   for (const candidateId of rawCandidates) {
+    candidatesExamined += 1;
     if (triedSet.has(candidateId)) {
       continue;
     }
@@ -97,6 +143,7 @@ export async function dispatchOrder(
       continue;
     }
 
+    t = Date.now();
     const riderCheck = await User.findOne({
       _id: candidateId,
       role: 'rider',
@@ -104,6 +151,7 @@ export async function dispatchOrder(
       .select({ load: 1, capacity: 1 })
       .lean()
       .exec();
+    dbTimeMs += Date.now() - t;
     if (!riderCheck || riderCheck.load >= riderCheck.capacity) {
       continue;
     }
@@ -112,6 +160,7 @@ export async function dispatchOrder(
     try {
       let createdOfferId: string | null = null;
       let abortAll = false;
+      t = Date.now();
 
       await session.withTransaction(async () => {
         const currentOrder = await Order.findOne({
@@ -166,12 +215,17 @@ export async function dispatchOrder(
 
         createdOfferId = offerDoc._id.toString();
       });
+      dbTimeMs += Date.now() - t;
 
       if (abortAll) {
+        logTiming('not_eligible');
         return { offered: false, reason: 'not_eligible' };
       }
 
       if (createdOfferId) {
+        const readyToOfferMs = order.readyAt ? Date.now() - order.readyAt.getTime() : null;
+        logTiming('offered', { riderId: candidateId, offerId: createdOfferId, readyToOfferMs });
+        noCandidateRetryCounts.delete(orderId);
         logger.info(
           { orderId, riderId: candidateId, offerId: createdOfferId },
           'Dispatch offer created',
@@ -185,19 +239,27 @@ export async function dispatchOrder(
         }
         return { offered: true, offerId: createdOfferId, riderId: candidateId };
       }
+      txRetries += 1;
     } catch (err) {
+      dbTimeMs += Date.now() - t;
       if (isDuplicateKeyError(err)) {
+        logTiming('already_offered');
         return { offered: false, reason: 'already_offered' };
       }
       if (err instanceof Error && err.message === 'ORDER_NO_LONGER_READY') {
+        logTiming('not_eligible');
         return { offered: false, reason: 'not_eligible' };
       }
       if (isWriteConflictError(err)) {
+        txRetries += 1;
+        t = Date.now();
         const nowPending = await Offer.findOne({ orderId: order._id, status: 'PENDING' })
           .select({ _id: 1 })
           .lean()
           .exec();
+        dbTimeMs += Date.now() - t;
         if (nowPending) {
+          logTiming('already_offered');
           return { offered: false, reason: 'already_offered' };
         }
         continue;
@@ -209,12 +271,14 @@ export async function dispatchOrder(
   }
 
   // No candidate available: reset triedRiderIds and retry in 10 s.
+  t = Date.now();
   await Order.updateOne(
     { _id: order._id, status: 'READY', riderId: null },
     { $set: { triedRiderIds: [] } },
   ).exec();
+  dbTimeMs += Date.now() - t;
 
-  if (!options.skipEnqueue) {
+  if (!options.skipEnqueue && !options.inWorker) {
     try {
       await enqueueDispatch(orderId, NO_CANDIDATE_RETRY_MS);
     } catch (err) {
@@ -222,6 +286,9 @@ export async function dispatchOrder(
     }
   }
 
+  const retries = (noCandidateRetryCounts.get(orderId) ?? 0) + 1;
+  noCandidateRetryCounts.set(orderId, retries);
+  logTiming('no_candidate');
   logger.info({ orderId }, 'No dispatch candidate available, scheduled retry');
   return { offered: false, reason: 'no_candidate' };
 }

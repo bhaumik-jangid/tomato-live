@@ -418,6 +418,7 @@ async function main(): Promise<void> {
   let overCapacity = 0;
   let unassignedOrders = 0;
   let deliveredOrders = 0;
+  let serverLatencies: number[] = [];
 
   try {
     const orderObjectIds = createdOrderIds.map((id) => new mongoose.Types.ObjectId(id));
@@ -463,6 +464,30 @@ async function main(): Promise<void> {
     ]);
     unassignedOrders = unassignedCount;
     deliveredOrders = deliveredCount;
+
+    // Server-side offer latency: min(offer.createdAt) - order.readyAt
+    const serverLatencyAgg = await Offer.aggregate([
+      { $match: { orderId: { $in: orderObjectIds } } },
+      { $group: { _id: '$orderId', firstOfferAt: { $min: '$createdAt' } } },
+      {
+        $lookup: {
+          from: 'orders',
+          localField: '_id',
+          foreignField: '_id',
+          as: 'order',
+        },
+      },
+      { $unwind: '$order' },
+      { $match: { 'order.readyAt': { $ne: null } } },
+      {
+        $project: {
+          latencyMs: { $subtract: ['$firstOfferAt', '$order.readyAt'] },
+        },
+      },
+    ]).exec();
+    serverLatencies = (serverLatencyAgg as Array<{ latencyMs: number }>)
+      .map((row) => Math.max(0, Math.round(row.latencyMs)))
+      .sort((a, b) => a - b);
   } finally {
     await disconnectDb();
   }
@@ -471,6 +496,11 @@ async function main(): Promise<void> {
   const p50 = percentile(latencies, 50);
   const p95 = percentile(latencies, 95);
   const max = latencies.length > 0 ? Math.round(latencies[latencies.length - 1]!) : 0;
+
+  const sP50 = percentile(serverLatencies, 50);
+  const sP95 = percentile(serverLatencies, 95);
+  const sMax =
+    serverLatencies.length > 0 ? Math.round(serverLatencies[serverLatencies.length - 1]!) : 0;
 
   console.log('\n=== Simulation Summary ===');
   console.log(`orders_created=${ordersCreated}`);
@@ -483,6 +513,10 @@ async function main(): Promise<void> {
   console.log(`offer_latency_p50_ms=${p50}`);
   console.log(`offer_latency_p95_ms=${p95}`);
   console.log(`offer_latency_max_ms=${max}`);
+  console.log(`server_offer_latency_samples=${serverLatencies.length}`);
+  console.log(`server_offer_latency_p50_ms=${sP50}`);
+  console.log(`server_offer_latency_p95_ms=${sP95}`);
+  console.log(`server_offer_latency_max_ms=${sMax}`);
 
   if (doubleAssignments > 0 || overCapacity > 0 || errors > 0) {
     process.exit(1);
