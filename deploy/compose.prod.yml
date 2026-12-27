@@ -1,4 +1,22 @@
 services:
+  mongo:
+    image: mongo:8.0
+    command: ['--replSet', 'rs0', '--bind_ip_all', '--wiredTigerCacheSizeGB', '0.25']
+    volumes:
+      - mongo_data:/data/db
+    # MongoDB is intentionally NOT exposed to the host/public network.
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"mongo:27017\"}]}).ok }'",
+        ]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
   redis:
     image: redis:7.4-alpine
     command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
@@ -23,8 +41,11 @@ services:
     environment:
       NODE_ENV: production
       PORT: '3000'
+      MONGODB_URI: mongodb://mongo:27017/tomato_live?replicaSet=rs0
       REDIS_URL: redis://redis:6379
     depends_on:
+      mongo:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -42,8 +63,11 @@ services:
       - ../.env
     environment:
       NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/tomato_live?replicaSet=rs0
       REDIS_URL: redis://redis:6379
     depends_on:
+      mongo:
+        condition: service_healthy
       redis:
         condition: service_healthy
       api:
@@ -67,6 +91,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  mongo_data:
   redis_data:
   caddy_data:
   caddy_config:
