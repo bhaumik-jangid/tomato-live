@@ -49,7 +49,7 @@ During peak food-delivery bursts, naive dispatch systems suffer from **double as
 
 ### Steps
 ```bash
-git clone <YOUR_REPO_URL> tomato-live
+git clone https://github.com/bhaumik-jangid/tomato-live tomato-live
 cd tomato-live
 
 cp .env.example .env
