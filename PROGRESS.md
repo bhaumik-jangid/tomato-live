@@ -15,10 +15,11 @@
 - **Phase 8c (`feature/web`)**: Admin Console (`/admin`, admin-only) with Delayed Orders table (`order_id`, `status`, `reason`, `minutes_late`) and Orders table with status filter; both refresh every 5 s with loading, empty, error+Retry, and success states; zero server changes.
 - **Phase 9 (`feature/simulator`)**: End-to-end API load simulator (`scripts/simulate.ts`, `npm run simulate -- --orders 300`) using eval actors, signed payment webhooks, 5 s rider pings/offer accept/pickup/delivery, and MongoDB server-data invariant checks. Verified 300 orders over 2 min with 100 riders: `delivered_orders=300`, `unassigned_orders=0`, `double_assignments=0`, `over_capacity=0`, `errors=0`, `offer_latency_p95_ms=4797`.
 - **Phase 10 (`feature/deploy`)**: Multi-stage `deploy/Dockerfile` (`node:24-alpine`, non-root `node` user, single image for `api` + `worker` serving built `web/dist`), `.dockerignore`, `deploy/compose.prod.yml` (`api`, `worker`, `redis` with no public ports, `caddy`), SSE-safe `deploy/Caddyfile` (`flush_interval -1`), updated `.env.example`, and `docs/DEPLOY.md` copy-ready heredoc EC2 runbook (2 GB swap, Atlas allowlist, health/SSE checks, simulator run). Verified image build, Compose config, Caddyfile validation, and private Redis port.
+- **Phase 11 (`feature/submission`)**: Complete submission `README.md` (problem solved, core features, role workflows, fresh-clone setup including `MONGO_PORT`, tests, SSE/webhook/eval contracts, `/docs`, architecture Q&A, separately labelled load results including Atlas p95 11 s → EC2 89 ms, manual web checklist), `docs/CODE0.md` blank template (zero invented entries), `docs/LIMITATIONS.md` cross-referenced; verified end-to-end from a fresh clone following README commands only (`seed:admin`, `typecheck`, `lint`, `test` 67/67, `build`, `/health`, and 300-order simulation with `0` double assignments / `0` over capacity / `0` errors).
 
 ## Pending
 
-- Phase 11: `feature/submission`
+- None — all phases 0–11 complete (`docs/CODE0.md` ready for owner entries).
 
 ## Decisions
 
