@@ -56,7 +56,7 @@ Web: react 19.3.1, react-dom 19.3.1, react-router 7.18.7, leaflet 1.9.4, react-l
 
 Dev: typescript 5.9.3, tsx 4.23.15, vitest 4.1.12, supertest 7.3.2, vite 7.3.8, @vitejs/plugin-react 5.2.0, eslint 9.39.5, @eslint/js 9.39.5, typescript-eslint 8.75.0, prettier 3.10.2, @types/node 24.19.5, @types/express 5.0.6, @types/jsonwebtoken 9.0.10, @types/supertest 7.2.1, @types/swagger-ui-express 4.1.8, @types/react 19.3.3, @types/react-dom 19.3.0, @types/leaflet 1.9.23.
 
-Infrastructure images: node:24-alpine, redis:7.4-alpine, caddy:2.10-alpine, mongo:8.0 (local and test only, single-node replica set). Production MongoDB is Atlas free tier.
+Infrastructure images: node:24-alpine, redis:7.4-alpine, caddy:2.10-alpine, mongo:8.0 (single-node replica set `rs0` locally, in tests, and in production on EC2 with `--wiredTigerCacheSizeGB 0.25`; Atlas free tier replaced after dispatch p95 measured 11 s vs 89 ms on EC2).
 
 If an install reports a missing version or peer conflict, stop and ask. Load env files with Node's `--env-file`.
 
@@ -240,7 +240,7 @@ Do one phase, show real command output, stop, wait for approval. Every phase mus
 | 10 feature/deploy | Dockerfile, Caddy, prod compose, DEPLOY.md | `curl -s https://$DOMAIN/health` ok; simulator against production gives the same zeros |
 | 11 feature/submission | README, LIMITATIONS.md, CODE0.md | fresh clone runs by following README only |
 
-Deployment: one EC2 t3.small in ap-south-1, Ubuntu 24.04 LTS, 2 GB swap, Docker Compose running api, worker, redis, caddy. Redis is not exposed publicly. Open 80 and 443; SSH only from the owner's IP. DuckDNS name, HTTPS by Caddy. Atlas free cluster in the nearest region, allowlisting only the server IP. Set an AWS budget alert first. If the load test hits Atlas free tier throughput limits, report the numbers and ask before changing hosting.
+Deployment: one EC2 t3.small in ap-south-1, Ubuntu 24.04 LTS, 2 GB swap, Docker Compose running api, worker, redis, mongo, caddy. MongoDB (single-node replica set `rs0`, `--wiredTigerCacheSizeGB 0.25`) and Redis are not exposed publicly. Open 80 and 443; SSH only from the owner's IP. DuckDNS name, HTTPS by Caddy. Set an AWS budget alert first. Backups are manual via `mongodump` / `mongorestore`.
 
 ## 12. Git
 
