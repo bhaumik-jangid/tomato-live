@@ -39,7 +39,7 @@ export function getDispatchQueue(): Queue<DispatchJobData> {
       connection: dispatchQueueConn,
       defaultJobOptions: {
         removeOnComplete: true,
-        removeOnFail: 100,
+        removeOnFail: true,
       },
     });
   }
@@ -62,15 +62,15 @@ export function getOfferExpiryQueue(): Queue<OfferExpiryJobData> {
 
 export async function enqueueDispatch(orderId: string, delayMs = 0): Promise<void> {
   // BullMQ job ids must not contain ':'.
-  const jobId = delayMs > 0 ? `dispatch-${orderId}-${Date.now()}` : `dispatch-${orderId}`;
+  // Always use a stable jobId so each order has at most one waiting/delayed dispatch job.
   await getDispatchQueue().add(
     'dispatch-order',
     { orderId },
     {
-      jobId,
+      jobId: `dispatch-${orderId}`,
       delay: delayMs > 0 ? delayMs : undefined,
       removeOnComplete: true,
-      removeOnFail: 100,
+      removeOnFail: true,
     },
   );
 }
